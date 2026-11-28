@@ -398,6 +398,16 @@ def test_register_case_matches_cli(tmp_path, monkeypatch, capsys):
     monkeypatch.setenv("CYBERAU_DATA_DIR", str(tmp_path))
     monkeypatch.setenv("CYBERAU_E8_SNAPSHOT", str(ROOT / "mcp" / "asd-essentials" / "data"))
     monkeypatch.setenv("CYBERAU_TODAY", "2026-11-28")
+    # CYBERAU_TODAY does not reach the connector envelope's retrieved_at, which reads
+    # the wall clock. Pin it too, or the quoted Source line only matches on 2026-11-28.
+    import functools
+
+    from cyberau_asd_essentials import source
+    from cyberau_common.envelope import envelope
+
+    monkeypatch.setattr(
+        source, "envelope", functools.partial(envelope, retrieved_at="2026-11-28T01:00:00Z")
+    )
     case = next(
         item for item in harness.load_eval_file(EVALS).cases if item.id == "register-gap-report"
     )
