@@ -1,0 +1,103 @@
+# Post the public daily Australian cyber brief to GitHub Discussions at 07:30 Sydney.
+# Keyless public feeds only (ASD ACSC, CISA KEV, AusCERT, FIRST EPSS). No model, no API key,
+# no asset inventory: this repository is public, so the brief uses the external rendering.
+# Two schedules cover daylight saving: 20:35 UTC is 07:35 AEDT, 21:35 UTC is 07:35 AEST.
+# The script does nothing before 07:30 Sydney and skips a day that already has a discussion,
+# so exactly one brief is posted per day.
+#
+# Setup: enable Discussions and create a category named by the BRIEF_DISCUSSION_CATEGORY
+# variable (default "Daily briefs").
+# Optional archive: set the BRIEFS_ARCHIVE_REPO variable (owner/name) and the
+# BRIEFS_ARCHIVE_TOKEN secret (fine-grained, Contents write on that repository only) to also
+# commit each brief to briefs/YYYY/MM/DD.md there.
+name: daily-brief
+
+on:
+  schedule:
+    - cron: "35 20 * * *"
+    - cron: "35 21 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build and post even before 07:30 Sydney
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: daily-brief
+  cancel-in-progress: false
+
+jobs:
+  brief:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      discussions: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "uv<1"
+      - run: uv sync --project mcp --all-packages --frozen
+
+      - name: Build the brief from public feeds
+        id: build
+        env:
+          CYBERAU_DATA_DIR: ${{ runner.temp }}/cyberau
+          FORCE: ${{ inputs.force && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          args=(build --out "$RUNNER_TEMP/brief.md")
+          if [ "$FORCE" = "true" ]; then args+=(--force); fi
+          uv run --project mcp python tools/ci/public_brief.py "${args[@]}"
+
+      - name: Post to Discussions
+        id: post
+        if: steps.build.outputs.ready == 'true'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          CATEGORY: ${{ vars.BRIEF_DISCUSSION_CATEGORY || 'Daily briefs' }}
+          TITLE: ${{ steps.build.outputs.title }}
+        run: >-
+          uv run --project mcp python tools/ci/public_brief.py post
+          --repo "$GITHUB_REPOSITORY" --category "$CATEGORY"
+          --title "$TITLE" --body "$RUNNER_TEMP/brief.md"
+
+      - name: Commit the brief to the archive repository
+        if: steps.build.outputs.ready == 'true' && vars.BRIEFS_ARCHIVE_REPO != ''
+        env:
+          ARCHIVE_REPO: ${{ vars.BRIEFS_ARCHIVE_REPO }}
+          ARCHIVE_TOKEN: ${{ secrets.BRIEFS_ARCHIVE_TOKEN }}
+          DAY: ${{ steps.build.outputs.day }}
+          URL: ${{ steps.post.outputs.url }}
+        run: |
+          set -euo pipefail
+          if [ -z "$ARCHIVE_TOKEN" ]; then
+            echo "::warning title=Archive skipped::BRIEFS_ARCHIVE_TOKEN is not set."
+            exit 0
+          fi
+          work="$RUNNER_TEMP/archive"
+          git clone --depth 1 "https://x-access-token:${ARCHIVE_TOKEN}@github.com/${ARCHIVE_REPO}.git" "$work"
+          path="briefs/${DAY:0:4}/${DAY:5:2}/${DAY}.md"
+          mkdir -p "$work/$(dirname "$path")"
+          cp "$RUNNER_TEMP/brief.md" "$work/$path"
+          if [ -n "$URL" ]; then printf '\nDiscussion: %s\n' "$URL" >> "$work/$path"; fi
+          cd "$work"
+          git add "$path"
+          if git diff --cached --quiet; then
+            echo "No change for $DAY."
+            exit 0
+          fi
+          git -c user.name="cyber-au brief bot" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              -c core.hooksPath=/dev/null \
+              commit -q -m "Daily brief ${DAY}"
+          git push -q origin HEAD
+          echo "Committed $path to $ARCHIVE_REPO."
