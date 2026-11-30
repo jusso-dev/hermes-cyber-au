@@ -1284,8 +1284,32 @@ def _envelope(data, cache: str, urls=None, data_as_of: str | None = None, warnin
 
 
 # The scheduled regen job fetches from GitHub runners, where cyber.gov.au sometimes
-# stalls for a minute. Retry more than the interactive tools do (#232).
-_REGEN_FETCH = {"timeout": 60, "retries": 3}
+# stalls for minutes at a time (#232, #337). A healthy page arrives in well under a
+# second, so each request gets a short read timeout and one quick retry. A fetch
+# that still fails on a timeout, connection error, 429 or 5xx waits out each pause
+# in _REGEN_PAUSES and tries again. A refusal (other 4xx) fails at once, and a
+# sustained outage still fails the job, with the URL named in the error.
+_REGEN_FETCH = {"timeout": 30, "retries": 1}
+_REGEN_PAUSES = (60, 180)
+
+
+def _transient(warning: str) -> bool:
+    if warning == "offline" or warning.endswith("not UTF-8"):
+        return False
+    return not warning.startswith("upstream status 4") or warning.startswith("upstream status 429")
+
+
+def _regen_fetch(url: str, *, ttl: int) -> str:
+    """Fetch ``url`` for the shipped snapshot, or raise naming the URL."""
+    pauses = list(_REGEN_PAUSES)
+    while True:
+        text, _cache, warning = _http(url, ttl=ttl, skip_cache=True, **_REGEN_FETCH)
+        if text and not warning:
+            return text
+        warning = warning or "empty response"
+        if not pauses or not _transient(warning):
+            raise RuntimeError(f"{url}: {warning}")
+        _SLEEP(pauses.pop(0))
 
 
 def rebuild_shipped_snapshot(destination: Path | None = None) -> dict:
@@ -1295,19 +1319,14 @@ def rebuild_shipped_snapshot(destination: Path | None = None) -> dict:
     retrieved_on = runtime.today(UTC).isoformat()
     chapters = {}
     for key, url in CHAPTERS.items():
-        text, _cache, warning = _http(url, ttl=86400, skip_cache=True, **_REGEN_FETCH)
-        if not text or warning:
-            raise RuntimeError(warning or f"{key} page was empty")
+        text = _regen_fetch(url, ttl=86400)
         page = parse_chapter(text, key, url)
         problem = chapter_problem(page)
         if problem:
             raise RuntimeError(f"{key}: {problem}")
         chapters[key] = page
-    transition_html, _cache, warning = _http(
-        TRANSITION_URL, ttl=86400, skip_cache=True, **_REGEN_FETCH
-    )
-    if not transition_html or warning:
-        raise RuntimeError(warning or "transition page was empty")
+    transition_html = _regen_fetch(TRANSITION_URL, ttl=86400)
+    # The launch page is optional, so it gets the quick retry only.
     launch_html, _cache, launch_warning = _http(
         LAUNCH_URL, ttl=86400, skip_cache=True, **_REGEN_FETCH
     )
@@ -1319,9 +1338,7 @@ def rebuild_shipped_snapshot(destination: Path | None = None) -> dict:
         filename = f"ISM_E8_ML{level}-baseline-resolved-profile_catalog.json"
         url = f"{RAW_ROOT}/{ISM_RELEASE}/{filename}"
         urls.append(url)
-        text, _cache, warning = _http(url, ttl=7 * 86400, skip_cache=True, **_REGEN_FETCH)
-        if not text or warning:
-            raise RuntimeError(warning or f"{filename} was empty")
+        text = _regen_fetch(url, ttl=7 * 86400)
         hashes[filename] = hashlib.sha256(text.encode()).hexdigest()
         document = runtime.load_json(text)
         if not isinstance(document, dict):

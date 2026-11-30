@@ -427,7 +427,60 @@ def test_regen_fetch_retries_past_two_timeouts(monkeypatch):
         return httpx.Response(200, content=b"<html>essentials priority phase</html>")
 
     source._TRANSPORT = httpx.MockTransport(slow_then_ok)
-    text, _cache, warning = source._http(ENTERPRISE, ttl=60, skip_cache=True, **source._REGEN_FETCH)
-    assert text
-    assert warning == ""
+    assert source._regen_fetch(ENTERPRISE, ttl=60)
     assert calls["count"] == 3
+
+
+def test_regen_fetch_waits_out_a_stall_then_succeeds(monkeypatch):
+    """#337: back-to-back retries all landed inside one multi-minute stall."""
+    monkeypatch.delenv("CYBERAU_OFFLINE")
+    slept = []
+    source._SLEEP = slept.append
+    calls = {"count": 0}
+
+    def stalled_then_ok(_request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        if calls["count"] <= 3:
+            raise httpx.ReadTimeout("The read operation timed out")
+        return httpx.Response(200, content=b"<html>ok</html>")
+
+    source._TRANSPORT = httpx.MockTransport(stalled_then_ok)
+    assert source._regen_fetch(ENTERPRISE, ttl=60) == "<html>ok</html>"
+    assert calls["count"] == 4
+    assert source._REGEN_PAUSES[0] in slept
+
+
+def test_regen_fetch_names_the_url_after_a_sustained_outage(monkeypatch):
+    monkeypatch.delenv("CYBERAU_OFFLINE")
+    slept = []
+    source._SLEEP = slept.append
+    calls = {"count": 0}
+
+    def always_timeout(_request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        raise httpx.ReadTimeout("The read operation timed out")
+
+    source._TRANSPORT = httpx.MockTransport(always_timeout)
+    with pytest.raises(RuntimeError) as caught:
+        source._regen_fetch(ENTERPRISE, ttl=60)
+    assert ENTERPRISE in str(caught.value)
+    assert "timed out" in str(caught.value)
+    rounds = len(source._REGEN_PAUSES) + 1
+    assert calls["count"] == rounds * (source._REGEN_FETCH["retries"] + 1)
+    for pause in source._REGEN_PAUSES:
+        assert pause in slept
+
+
+def test_regen_fetch_does_not_retry_a_refusal(monkeypatch):
+    monkeypatch.delenv("CYBERAU_OFFLINE")
+    source._SLEEP = lambda _seconds: None
+    calls = {"count": 0}
+
+    def forbidden(_request: httpx.Request) -> httpx.Response:
+        calls["count"] += 1
+        return httpx.Response(404)
+
+    source._TRANSPORT = httpx.MockTransport(forbidden)
+    with pytest.raises(RuntimeError, match="upstream status 404"):
+        source._regen_fetch(ENTERPRISE, ttl=60)
+    assert calls["count"] == 1
