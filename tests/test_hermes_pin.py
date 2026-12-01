@@ -383,11 +383,12 @@ def test_resolve_reads_commit_installer_and_digest():
 
     def fake_get(url, headers=None, *, head=False):
         calls.append(url)
+        if "/contents/scripts/install.sh" in url:
+            assert url.endswith(f"?ref={COMMIT}")
+            assert headers["Accept"] == "application/vnd.github.raw"
+            return {}, b"#!/bin/sh\n"
         if "api.github.com" in url:
             return {}, json.dumps({"sha": COMMIT}).encode()
-        if "raw.githubusercontent.com" in url:
-            assert COMMIT in url
-            return {}, b"#!/bin/sh\n"
         if "auth.docker.io" in url:
             return {}, json.dumps({"token": "registry-token"}).encode()
         assert head
@@ -422,3 +423,151 @@ def test_workflow_resolves_and_passes_every_immutable_pin():
     assert "tools/hermes_pin.py resolve" in text
     assert "--digest" in text and "--commit" in text and "--installer-sha256" in text
     assert "include-hidden-files: true" in text
+
+
+class _Response:
+    def __init__(self, body: bytes = b"ok") -> None:
+        self.headers = {"X-Test": "1"}
+        self._body = body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def read(self) -> bytes:
+        return self._body
+
+
+def _http_error(code: int, headers: dict[str, str] | None = None):
+    import email.message
+    import urllib.error
+
+    message = email.message.Message()
+    for key, value in (headers or {}).items():
+        message[key] = value
+    return urllib.error.HTTPError("https://api.github.com/x", code, "err", message, None)
+
+
+def _scripted_opener(script):
+    calls = []
+
+    def opener(request, timeout):
+        calls.append(request.full_url)
+        step = script.pop(0)
+        if isinstance(step, Exception):
+            raise step
+        return step
+
+    return opener, calls
+
+
+def test_http_get_retries_429_honouring_retry_after():
+    opener, calls = _scripted_opener(
+        [_http_error(429, {"Retry-After": "7"}), _http_error(503), _Response(b"body")]
+    )
+    waits: list[float] = []
+    _, body = pin._http_get(
+        "https://api.github.com/x", opener=opener, sleep=waits.append, clock=lambda: 0.0
+    )
+    assert body == b"body"
+    assert len(calls) == 3
+    assert waits == [7.0, 4.0]
+
+
+def test_http_get_waits_for_github_rate_limit_reset_on_403():
+    opener, _ = _scripted_opener(
+        [
+            _http_error(403, {"X-RateLimit-Remaining": "0", "X-RateLimit-Reset": "1030"}),
+            _Response(),
+        ]
+    )
+    waits: list[float] = []
+    pin._http_get(
+        "https://api.github.com/x", opener=opener, sleep=waits.append, clock=lambda: 1000.0
+    )
+    assert waits == [30.0]
+
+
+def test_http_get_caps_long_retry_after():
+    opener, _ = _scripted_opener([_http_error(429, {"Retry-After": "3600"}), _Response()])
+    waits: list[float] = []
+    pin._http_get("https://api.github.com/x", opener=opener, sleep=waits.append, clock=lambda: 0.0)
+    assert waits == [pin.MAX_RETRY_WAIT]
+
+
+@pytest.mark.parametrize("code", [403, 404, 401])
+def test_http_get_does_not_retry_permanent_errors(code):
+    opener, calls = _scripted_opener([_http_error(code)])
+    with pytest.raises(pin.PinError, match=f"HTTP {code}"):
+        pin._http_get("https://api.github.com/x", opener=opener, sleep=lambda _s: None)
+    assert len(calls) == 1
+
+
+def test_http_get_gives_up_after_the_last_attempt():
+    opener, calls = _scripted_opener([_http_error(429) for _ in range(3)])
+    with pytest.raises(pin.PinError, match="HTTP 429 after 3 attempts"):
+        pin._http_get("https://api.github.com/x", attempts=3, opener=opener, sleep=lambda _s: None)
+    assert len(calls) == 3
+
+
+def test_resolve_sends_the_token_to_github_only(monkeypatch: pytest.MonkeyPatch):
+    import json
+
+    monkeypatch.setenv("GH_TOKEN", "ghs_example")
+    seen: dict[str, dict] = {}
+
+    def fake_get(url, headers=None, *, head=False):
+        seen[url] = dict(headers or {})
+        if "/contents/" in url:
+            return {}, b"#!/bin/sh\n"
+        if "api.github.com" in url:
+            return {}, json.dumps({"sha": COMMIT}).encode()
+        if "auth.docker.io" in url:
+            return {}, json.dumps({"token": "registry-token"}).encode()
+        return {"Docker-Content-Digest": DIGEST}, b""
+
+    pin.resolve("v9.9.9", get=fake_get)
+    for url, headers in seen.items():
+        auth = headers.get("Authorization", "")
+        if url.startswith("https://api.github.com/"):
+            assert auth == "Bearer ghs_example"
+        else:
+            assert "ghs_example" not in auth
+
+
+def test_http_get_retries_secondary_limit_403_with_retry_after():
+    opener, calls = _scripted_opener(
+        [
+            _http_error(403, {"X-RateLimit-Remaining": "4000", "Retry-After": "11"}),
+            _Response(b"body"),
+        ]
+    )
+    waits: list[float] = []
+    _, body = pin._http_get(
+        "https://api.github.com/x", opener=opener, sleep=waits.append, clock=lambda: 0.0
+    )
+    assert body == b"body"
+    assert len(calls) == 2
+    assert waits == [11.0]
+
+
+class _TruncatedResponse(_Response):
+    def read(self) -> bytes:
+        import http.client
+
+        raise http.client.IncompleteRead(b"partial", 100)
+
+
+def test_http_get_retries_a_truncated_body_and_discards_partial_bytes():
+    opener, calls = _scripted_opener([_TruncatedResponse(), _Response(b"full")])
+    _, body = pin._http_get("https://api.github.com/x", opener=opener, sleep=lambda _s: None)
+    assert body == b"full"
+    assert len(calls) == 2
+
+
+def test_http_get_reports_repeated_truncation_as_pin_error():
+    opener, _ = _scripted_opener([_TruncatedResponse(), _TruncatedResponse()])
+    with pytest.raises(pin.PinError, match="Could not reach api.github.com"):
+        pin._http_get("https://api.github.com/x", attempts=2, opener=opener, sleep=lambda _s: None)

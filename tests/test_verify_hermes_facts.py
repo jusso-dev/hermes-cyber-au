@@ -254,3 +254,62 @@ def test_cli_help_lists_the_tag_and_checkout():
     assert "--tag" in proc.stdout
     assert "--checkout" in proc.stdout
     assert "--report" in proc.stdout
+
+
+def _clone_script(monkeypatch: pytest.MonkeyPatch, results: list[tuple[int, str]]):
+    calls: list[list[str]] = []
+    waits: list[float] = []
+
+    def fake_run(args, **_kwargs):
+        calls.append(args)
+        code, stderr = results.pop(0)
+
+        class Proc:
+            returncode = code
+            stdout = ""
+
+        Proc.stderr = stderr
+        return Proc()
+
+    monkeypatch.setattr(verify.subprocess, "run", fake_run)
+    monkeypatch.setattr(verify, "_sleep", waits.append)
+    return calls, waits
+
+
+def test_clone_retries_a_rate_limited_fetch(monkeypatch: pytest.MonkeyPatch):
+    calls, waits = _clone_script(
+        monkeypatch,
+        [
+            (
+                128,
+                "fatal: unable to access 'https://github.com/x/': "
+                "The requested URL returned error: 429",
+            ),
+            (0, ""),
+        ],
+    )
+    dest = verify.checkout_tag("v1.2.3")
+    try:
+        assert len(calls) == 2
+        assert waits == [5.0]
+    finally:
+        verify.shutil.rmtree(dest, ignore_errors=True)
+
+
+def test_clone_does_not_retry_a_missing_tag(monkeypatch: pytest.MonkeyPatch):
+    calls, waits = _clone_script(
+        monkeypatch, [(128, "fatal: Remote branch v1.2.3 not found in upstream origin")]
+    )
+    with pytest.raises(verify.VerifyError, match="not found"):
+        verify.checkout_tag("v1.2.3")
+    assert len(calls) == 1
+    assert waits == []
+
+
+def test_clone_gives_up_after_the_last_attempt(monkeypatch: pytest.MonkeyPatch):
+    results = [(128, "error: RPC failed; HTTP 429 Too Many Requests")] * verify.CLONE_ATTEMPTS
+    calls, waits = _clone_script(monkeypatch, list(results))
+    with pytest.raises(verify.VerifyError, match="429"):
+        verify.checkout_tag("v1.2.3")
+    assert len(calls) == verify.CLONE_ATTEMPTS
+    assert len(waits) == verify.CLONE_ATTEMPTS - 1
