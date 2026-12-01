@@ -25,7 +25,8 @@ defaults:
 
 jobs:
   regen:
-    runs-on: ubuntu-latest
+    # The cyber.gov.au feeds repeatedly time out from hosted Ubuntu runners.
+    runs-on: macos-latest
     timeout-minutes: 30
     outputs:
       fetch_failures: ${{ steps.fetch_outcome.outputs.failures }}

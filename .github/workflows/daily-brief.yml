@@ -30,7 +30,8 @@ concurrency:
 
 jobs:
   brief:
-    runs-on: ubuntu-latest
+    # The cyber.gov.au feeds repeatedly time out from hosted Ubuntu runners.
+    runs-on: macos-latest
     timeout-minutes: 20
     permissions:
       contents: read
