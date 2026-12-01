@@ -1,9 +1,7 @@
 # Post the public daily Australian cyber brief to GitHub Discussions at 07:30 Sydney.
 # Keyless public feeds only (ASD ACSC, CISA KEV, AusCERT, FIRST EPSS). No model, no API key,
 # no asset inventory: this repository is public, so the brief uses the external rendering.
-# Two schedules cover daylight saving: 20:35 UTC is 07:35 AEDT, 21:35 UTC is 07:35 AEST.
-# The script does nothing before 07:30 Sydney and skips a day that already has a discussion,
-# so exactly one brief is posted per day.
+# The 08:30 Sydney slot retries a missed 07:30 run. Posting is idempotent by Sydney date.
 #
 # Setup: enable Discussions and create a category named by the BRIEF_DISCUSSION_CATEGORY
 # variable (default "Daily briefs").
@@ -14,8 +12,8 @@ name: daily-brief
 
 on:
   schedule:
-    - cron: "35 20 * * *"
-    - cron: "35 21 * * *"
+    - cron: "30 7,8 * * *"
+      timezone: "Australia/Sydney"
   workflow_dispatch:
     inputs:
       force:

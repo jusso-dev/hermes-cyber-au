@@ -508,3 +508,11 @@ def test_poll_feed_reports_whether_the_items_are_live(monkeypatch):
     source._TRANSPORT = httpx.MockTransport(lambda _request: httpx.Response(200, content=body))
     items, live, warning = source.poll_feed("alerts")
     assert items and live is True and warning == ""
+
+
+def test_failed_poll_does_not_claim_live_coverage(monkeypatch):
+    monkeypatch.delenv("CYBERAU_OFFLINE")
+    monkeypatch.delenv("CYBERAU_ASD_SNAPSHOT")
+    source._TRANSPORT = httpx.MockTransport(lambda _request: httpx.Response(503))
+    items, live, warning = source.poll_feed("alerts")
+    assert not items and not live and warning

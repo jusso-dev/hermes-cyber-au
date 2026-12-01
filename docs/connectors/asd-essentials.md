@@ -45,8 +45,9 @@ HTTP cache `ttl` arguments in the connector source.
 | Function | Call | TTL | Stale if error |
 |---|---|---|---|
 | `_http` | `get` | forwards `ttl` | `86400` (1 day) |
+| `rebuild_shipped_snapshot` | `_regen_fetch` | `86400` (1 day) | not set on this call |
 | `rebuild_shipped_snapshot` | `_http` | `86400` (1 day) | not set on this call |
-| `rebuild_shipped_snapshot` | `_http` | `7 * 86400` (7 days) | not set on this call |
+| `rebuild_shipped_snapshot` | `_regen_fetch` | `7 * 86400` (7 days) | not set on this call |
 
 ## Tools
 

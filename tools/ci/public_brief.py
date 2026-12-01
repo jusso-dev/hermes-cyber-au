@@ -202,15 +202,28 @@ def compose(pack: dict, kev: list[dict], as_of: datetime) -> str:
     rendered = rendered.replace(NO_INVENTORY, PUBLIC_NOTE)
     start, end, _hours = briefing.window_for(as_of)
     shown = kev_in_window(kev, start, end)
+    connectors = pack["connectors"]
     if shown:
         noun = "entry" if len(shown) == 1 else "entries"
         rendered = rendered.replace(
             "nothing needs action today.",
-            f"no ASD ACSC alert, and {len(shown)} new CISA KEV {noun} to check.",
+            f"{len(shown)} new CISA KEV {noun} to check.",
             1,
         )
+    elif pack.get("unavailable_acsc_feeds") or not {"asd-acsc", "cisa-kev"}.issubset(connectors):
+        rendered = rendered.replace(
+            "nothing needs action today.", "coverage is incomplete for this window.", 1
+        )
+    kev_text = (
+        kev_section(shown)
+        if "cisa-kev" in connectors
+        else "## New in CISA KEV\n\nFeed unavailable."
+    )
     # New KEV entries go straight after Act today, before This week.
-    rendered = rendered.replace("## This week", kev_section(shown) + "\n\n## This week", 1)
+    rendered = rendered.replace("## This week", kev_text + "\n\n## This week", 1)
+    if pack.get("unavailable_acsc_feeds"):
+        feeds = ", ".join(pack["unavailable_acsc_feeds"])
+        rendered += f"\nASD ACSC feeds without a live result: {feeds}.\n"
     body = "\n".join([rendered.rstrip(), "", "---", "", FOOTER])
     body = defuse(body) + "\n"
     if len(body) > BODY_LIMIT:
@@ -232,6 +245,7 @@ def fetch_pack(as_of: datetime) -> tuple[dict, list[dict], list[str]]:
     acsc: list[dict] = []
     kev: list[dict] = []
     auscert: list[dict] = []
+    unavailable_acsc_feeds = []
 
     try:
         from cyberau_asd_acsc import source as asd
@@ -241,12 +255,13 @@ def fetch_pack(as_of: datetime) -> tuple[dict, list[dict], list[str]]:
         for feed in ("alerts", "advisories"):
             rows, live, warning = asd.poll_feed(feed)
             if not live:
+                unavailable_acsc_feeds.append(feed)
                 problems.append(warning or f"{feed} was not fetched live")
             items.extend(rows)
         acsc = acsc_rows(items)
         if problems:
             warnings.append("ASD ACSC: " + "; ".join(problems))
-        if items:
+        if items or not problems:
             connectors["asd-acsc"] = _ok("items", acsc, _now_utc(), "asd-acsc")
     except Exception as exc:  # one source must not stop the others
         warnings.append(f"ASD ACSC: {type(exc).__name__}: {exc}")
@@ -282,7 +297,8 @@ def fetch_pack(as_of: datetime) -> tuple[dict, list[dict], list[str]]:
         except Exception as exc:
             warnings.append(f"FIRST EPSS: {type(exc).__name__}: {exc}")
 
-    return {"connectors": connectors}, kev, warnings
+    pack = {"connectors": connectors, "unavailable_acsc_feeds": unavailable_acsc_feeds}
+    return pack, kev, warnings
 
 
 def fetch_epss(cves: list[str]) -> list[dict]:

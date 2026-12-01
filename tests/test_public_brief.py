@@ -129,9 +129,24 @@ def test_compose_is_external_with_kev_before_this_week():
 
 
 def test_compose_without_new_kev_keeps_the_quiet_headline():
-    body = public_brief.compose(_pack(), [], TUESDAY)
+    pack = _pack(**{"cisa-kev": _ok("entries", []), "asd-acsc": _ok("items", [])})
+    body = public_brief.compose(pack, [], TUESDAY)
     assert "nothing needs action today." in body
     assert "## New in CISA KEV\n\nNone in this window." in body
+
+
+def test_compose_with_missing_feeds_reports_incomplete_coverage():
+    body = public_brief.compose(_pack(), [], TUESDAY)
+    assert "coverage is incomplete" in body
+    assert "## New in CISA KEV\n\nFeed unavailable." in body
+
+
+def test_compose_names_a_partial_acsc_outage():
+    pack = _pack(**{"cisa-kev": _ok("entries", []), "asd-acsc": _ok("items", [])})
+    pack["unavailable_acsc_feeds"] = ["alerts"]
+    body = public_brief.compose(pack, [], TUESDAY)
+    assert "coverage is incomplete" in body
+    assert "ASD ACSC feeds without a live result: alerts." in body
 
 
 def test_compose_defuses_feed_text():

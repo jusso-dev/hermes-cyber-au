@@ -392,6 +392,6 @@ Setup:
 1. Turn on Discussions in the repository settings and add a category named `Daily briefs` (or set the `BRIEF_DISCUSSION_CATEGORY` variable to another name). An announcement-type category keeps replies to maintainers.
 2. Run the workflow once by hand with `force` ticked to check the post.
 
-The workflow has two schedules (20:35 and 21:35 UTC) so one of them lands after 07:30 in both AEDT and AEST. A run before 07:30 Sydney does nothing, and a day that already has a discussion is not posted again.
+GitHub schedules the workflow at 07:30 Australia/Sydney, with a second chance at 08:30 if the first run was missed. GitHub may delay scheduled runs. Posting uses the Sydney date to prevent duplicate discussions.
 
 To also commit each brief to `briefs/YYYY/MM/DD.md` in another repository, set the `BRIEFS_ARCHIVE_REPO` variable (`owner/name`) and the `BRIEFS_ARCHIVE_TOKEN` secret (a fine-grained token with Contents write on that repository only).

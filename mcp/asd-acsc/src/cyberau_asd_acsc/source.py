@@ -292,8 +292,8 @@ def schema_drift(text: str) -> str | None:
 def poll_feed(feed: str) -> tuple[list[dict], bool, str]:
     """Poll one feed and record it. Returns the items, whether they came from a live
     fetch (not a stored poll, cache or snapshot), and any warning."""
-    items, _cache, warning, method = _items_for_feed(feed)
-    return items, method in {"direct", "http11"}, warning
+    items, cache, warning, method = _items_for_feed(feed)
+    return items, cache == "miss" and method in {"direct", "http11"}, warning
 
 
 def _items_for_feed(feed: str) -> tuple[list[dict], str, str, str]:
@@ -341,14 +341,16 @@ def _fetch_xml(feed: str, *, force_live: bool) -> tuple[str | None, str, str, st
         if _has_poll(feed):
             return None, "stale", f"{feed} fetch skipped: {redact(str(exc))}", "stale"
         return None, "snapshot", _unavailable(feed, redact(str(exc))), "direct"
-    direct = _http(_feed_url(feed), _DIRECT, ttl=15 * 60, skip_cache=force_live)
+    direct = _http(
+        _feed_url(feed), _DIRECT, ttl=15 * 60, skip_cache=force_live, timeout=12, retries=1
+    )
     accepted = _accept_feed(direct)
     if accepted is not None:
         return accepted[0], accepted[1], accepted[2], "direct"
     if force_live:
         message = _feed_failure(direct) or f"{feed} live fetch failed"
         return None, "snapshot", message, "direct"
-    fallback = _http(_feed_url(feed), _BROWSER, ttl=15 * 60, skip_cache=True)
+    fallback = _http(_feed_url(feed), _BROWSER, ttl=15 * 60, skip_cache=True, timeout=12, retries=1)
     accepted = _accept_feed(fallback)
     if accepted is not None:
         return accepted[0], accepted[1], accepted[2], "http11"
@@ -398,7 +400,9 @@ def _feed_failure(result: tuple[str | None, str, str]) -> str:
     return warning
 
 
-def _http(url: str, headers: dict, *, ttl: int, skip_cache: bool) -> tuple[str | None, str, str]:
+def _http(
+    url: str, headers: dict, *, ttl: int, skip_cache: bool, timeout: int = 60, retries: int = 3
+) -> tuple[str | None, str, str]:
     client = runtime.http_client(
         "asd-acsc",
         directory=runtime.data_dir("asd"),
@@ -407,8 +411,8 @@ def _http(url: str, headers: dict, *, ttl: int, skip_cache: bool) -> tuple[str |
         rate=4,
         burst=20,
         window="rolling",
-        timeout=60,
-        retries=3,
+        timeout=timeout,
+        retries=retries,
         transport=_TRANSPORT,
         sleeper=_SLEEP,
     )
