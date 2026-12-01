@@ -340,6 +340,7 @@ def _http_get(
     sleep=None,
     clock=None,
 ):
+    import http.client
     import time
     import urllib.error
     import urllib.parse
@@ -357,8 +358,13 @@ def _http_get(
             with opener(request, timeout=30) as response:  # noqa: S310 (fixed hosts)
                 return response.headers, (b"" if head else response.read())
         except urllib.error.HTTPError as exc:
-            # A 403 is only a rate limit when GitHub says the quota is spent.
-            limited = exc.code != 403 or str(exc.headers.get("X-RateLimit-Remaining", "")) == "0"
+            # A 403 is only a rate limit when GitHub says the primary quota is
+            # spent or sends Retry-After (secondary limit). Other 403s are auth errors.
+            limited = (
+                exc.code != 403
+                or str(exc.headers.get("X-RateLimit-Remaining", "")) == "0"
+                or bool(str(exc.headers.get("Retry-After") or "").strip())
+            )
             if exc.code not in RETRY_STATUSES or not limited:
                 raise PinError(f"{host} returned HTTP {exc.code}") from None
             if attempt == attempts - 1:
@@ -371,7 +377,8 @@ def _http_get(
                 f"(attempt {attempt + 2} of {attempts})",
                 file=sys.stderr,
             )
-        except (urllib.error.URLError, TimeoutError) as exc:
+        except (urllib.error.URLError, TimeoutError, http.client.IncompleteRead) as exc:
+            # A truncated body is dropped; the next attempt starts a fresh download.
             if attempt == attempts - 1:
                 reason = getattr(exc, "reason", exc)
                 raise PinError(f"Could not reach {host}: {reason}") from None

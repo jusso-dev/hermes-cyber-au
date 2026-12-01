@@ -535,3 +535,39 @@ def test_resolve_sends_the_token_to_github_only(monkeypatch: pytest.MonkeyPatch)
             assert auth == "Bearer ghs_example"
         else:
             assert "ghs_example" not in auth
+
+
+def test_http_get_retries_secondary_limit_403_with_retry_after():
+    opener, calls = _scripted_opener(
+        [
+            _http_error(403, {"X-RateLimit-Remaining": "4000", "Retry-After": "11"}),
+            _Response(b"body"),
+        ]
+    )
+    waits: list[float] = []
+    _, body = pin._http_get(
+        "https://api.github.com/x", opener=opener, sleep=waits.append, clock=lambda: 0.0
+    )
+    assert body == b"body"
+    assert len(calls) == 2
+    assert waits == [11.0]
+
+
+class _TruncatedResponse(_Response):
+    def read(self) -> bytes:
+        import http.client
+
+        raise http.client.IncompleteRead(b"partial", 100)
+
+
+def test_http_get_retries_a_truncated_body_and_discards_partial_bytes():
+    opener, calls = _scripted_opener([_TruncatedResponse(), _Response(b"full")])
+    _, body = pin._http_get("https://api.github.com/x", opener=opener, sleep=lambda _s: None)
+    assert body == b"full"
+    assert len(calls) == 2
+
+
+def test_http_get_reports_repeated_truncation_as_pin_error():
+    opener, _ = _scripted_opener([_TruncatedResponse(), _TruncatedResponse()])
+    with pytest.raises(pin.PinError, match="Could not reach api.github.com"):
+        pin._http_get("https://api.github.com/x", attempts=2, opener=opener, sleep=lambda _s: None)
