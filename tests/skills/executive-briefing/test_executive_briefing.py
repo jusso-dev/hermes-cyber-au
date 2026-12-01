@@ -53,7 +53,9 @@ def test_monthly_report_case_is_the_real_demo_report(tmp_path, monkeypatch, caps
     plugin = ROOT / "plugins" / "cyber-au"
     monkeypatch.syspath_prepend(str(plugin))
     monkeypatch.setenv("CYBERAU_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("CYBERAU_E8_SNAPSHOT", str(ROOT / "mcp" / "asd-essentials" / "data"))
+    monkeypatch.setenv(
+        "CYBERAU_E8_SNAPSHOT", str(ROOT / "tests" / "fixtures" / "evidence-register")
+    )
     monkeypatch.setenv("CYBERAU_TODAY", "2026-11-03")
     spec = importlib.util.spec_from_file_location(
         "cyberau_demo_eval",

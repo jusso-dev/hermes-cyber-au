@@ -16,7 +16,7 @@ from store.db import close_store
 
 ROOT = Path(__file__).resolve().parents[2]
 PLUGIN = ROOT / "plugins" / "cyber-au"
-SNAPSHOT = ROOT / "mcp" / "asd-essentials" / "data"
+SNAPSHOT = ROOT / "tests" / "fixtures" / "evidence-register"
 CITATION = re.compile(r"Source: [^,]+, [^,]+, retrieved \d{4}-\d{2}-\d{2}\b")
 KEY = re.compile(r"\bS\d+\b")
 

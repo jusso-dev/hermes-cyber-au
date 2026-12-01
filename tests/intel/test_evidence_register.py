@@ -13,7 +13,7 @@ from store import documents, evidence
 from store.db import open_store
 
 ROOT = Path(__file__).resolve().parents[2]
-SNAPSHOT = ROOT / "mcp" / "asd-essentials" / "data"
+SNAPSHOT = ROOT / "tests" / "fixtures" / "evidence-register"
 ON = date(2026, 11, 28)
 
 

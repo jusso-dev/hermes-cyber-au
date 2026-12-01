@@ -25,7 +25,7 @@ defaults:
 
 jobs:
   regen:
-    # The cyber.gov.au feeds repeatedly time out from hosted Ubuntu runners.
+    # The live ASD downloads repeatedly time out from hosted Ubuntu runners.
     runs-on: macos-latest
     timeout-minutes: 30
     outputs:

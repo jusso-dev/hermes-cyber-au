@@ -585,7 +585,7 @@ cases:
         arguments:
           chapter: enterprise-it
         env:
-          CYBERAU_E8_SNAPSHOT: ../../../mcp/asd-essentials/data
+          CYBERAU_E8_SNAPSHOT: ../../fixtures/evidence-register
         expect_in_result: "Use phishing-resistant MFA for users authenticating to systems"
     offline:
       message: |

@@ -396,7 +396,9 @@ def test_register_case_matches_cli(tmp_path, monkeypatch, capsys):
 
     monkeypatch.syspath_prepend(str(ROOT / "plugins" / "cyber-au"))
     monkeypatch.setenv("CYBERAU_DATA_DIR", str(tmp_path))
-    monkeypatch.setenv("CYBERAU_E8_SNAPSHOT", str(ROOT / "mcp" / "asd-essentials" / "data"))
+    monkeypatch.setenv(
+        "CYBERAU_E8_SNAPSHOT", str(ROOT / "tests" / "fixtures" / "evidence-register")
+    )
     monkeypatch.setenv("CYBERAU_TODAY", "2026-11-28")
     # CYBERAU_TODAY does not reach the connector envelope's retrieved_at, which reads
     # the wall clock. Pin it too, or the quoted Source line only matches on 2026-11-28.
