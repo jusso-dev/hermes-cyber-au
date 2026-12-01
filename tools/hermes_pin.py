@@ -300,20 +300,94 @@ def set_pin(
         _atomic_write(_inside(root, rel), text)
 
 
-def _http_get(url: str, headers: dict[str, str] | None = None, *, head: bool = False):
+# Rate limits (429) and server hiccups (5xx) on shared CI runners are transient.
+RETRY_STATUSES = frozenset({403, 429, 500, 502, 503, 504})
+HTTP_ATTEMPTS = 5
+MAX_RETRY_WAIT = 120.0
+
+
+def _retry_wait(headers, attempt: int, now: float) -> float:
+    """Seconds to wait before the next attempt: Retry-After, then the GitHub reset, then backoff."""
+    from email.utils import parsedate_to_datetime
+
+    backoff = min(MAX_RETRY_WAIT, 2.0 * 2**attempt)
+    if headers is None:
+        return backoff
+    retry_after = str(headers.get("Retry-After") or "").strip()
+    if retry_after:
+        if retry_after.isdigit():
+            return min(MAX_RETRY_WAIT, float(retry_after))
+        try:
+            when = parsedate_to_datetime(retry_after).timestamp()
+        except (TypeError, ValueError):
+            when = None
+        if when is not None:
+            return min(MAX_RETRY_WAIT, max(0.0, when - now))
+    if str(headers.get("X-RateLimit-Remaining") or "") == "0":
+        reset = str(headers.get("X-RateLimit-Reset") or "")
+        if reset.isdigit():
+            return min(MAX_RETRY_WAIT, max(1.0, float(reset) - now))
+    return backoff
+
+
+def _http_get(
+    url: str,
+    headers: dict[str, str] | None = None,
+    *,
+    head: bool = False,
+    attempts: int = HTTP_ATTEMPTS,
+    opener=None,
+    sleep=None,
+    clock=None,
+):
+    import time
+    import urllib.error
+    import urllib.parse
     import urllib.request
 
-    request = urllib.request.Request(url, headers=headers or {}, method="HEAD" if head else "GET")
-    with urllib.request.urlopen(request, timeout=30) as response:  # noqa: S310 (fixed hosts)
-        return response.headers, (b"" if head else response.read())
+    opener = opener or urllib.request.urlopen
+    sleep = sleep or time.sleep
+    clock = clock or time.time
+    host = urllib.parse.urlsplit(url).hostname or "remote host"
+    for attempt in range(attempts):
+        request = urllib.request.Request(
+            url, headers=headers or {}, method="HEAD" if head else "GET"
+        )
+        try:
+            with opener(request, timeout=30) as response:  # noqa: S310 (fixed hosts)
+                return response.headers, (b"" if head else response.read())
+        except urllib.error.HTTPError as exc:
+            # A 403 is only a rate limit when GitHub says the quota is spent.
+            limited = exc.code != 403 or str(exc.headers.get("X-RateLimit-Remaining", "")) == "0"
+            if exc.code not in RETRY_STATUSES or not limited:
+                raise PinError(f"{host} returned HTTP {exc.code}") from None
+            if attempt == attempts - 1:
+                raise PinError(
+                    f"{host} returned HTTP {exc.code} after {attempts} attempts"
+                ) from None
+            wait = _retry_wait(exc.headers, attempt, clock())
+            print(
+                f"{host} returned HTTP {exc.code}; retrying in {wait:.0f}s "
+                f"(attempt {attempt + 2} of {attempts})",
+                file=sys.stderr,
+            )
+        except (urllib.error.URLError, TimeoutError) as exc:
+            if attempt == attempts - 1:
+                reason = getattr(exc, "reason", exc)
+                raise PinError(f"Could not reach {host}: {reason}") from None
+            wait = _retry_wait(None, attempt, clock())
+            print(f"Could not reach {host}; retrying in {wait:.0f}s", file=sys.stderr)
+        sleep(wait)
+    raise PinError(f"Could not reach {host}")
 
 
 def resolve(tag: str, *, get=_http_get) -> dict[str, str]:
     """Look up the image digest, commit and installer checksum for a release tag.
 
-    Reads three fixed public hosts: api.github.com, raw.githubusercontent.com and
+    Reads two fixed public hosts: api.github.com and
     Docker Hub. ``GH_TOKEN`` or ``GITHUB_TOKEN``, when set, avoids the anonymous
-    GitHub rate limit.
+    GitHub rate limits. Rate-limited and 5xx responses are retried with backoff,
+    honouring Retry-After.
     """
     import hashlib
     import json
@@ -330,8 +404,13 @@ def resolve(tag: str, *, get=_http_get) -> dict[str, str]:
     commit = str(json.loads(body)["sha"])
     if not COMMIT_RE.fullmatch(commit):
         raise PinError("GitHub returned an unexpected commit id")
+    # The contents API with the raw media type returns the same bytes as
+    # raw.githubusercontent.com, but counts against the authenticated quota
+    # instead of the shared, anonymous per-IP limit that 429s on CI runners.
     _, script = get(
-        f"https://raw.githubusercontent.com/NousResearch/hermes-agent/{commit}/scripts/install.sh"
+        "https://api.github.com/repos/NousResearch/hermes-agent/contents/scripts/install.sh"
+        f"?ref={commit}",
+        {**gh_headers, "Accept": "application/vnd.github.raw"},
     )
     installer_sha256 = hashlib.sha256(script).hexdigest()
     _, body = get(

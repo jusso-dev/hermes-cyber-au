@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -33,6 +34,16 @@ from hermes_pin import PinError, redact, shown, validate_tag  # noqa: E402
 DEFAULT_FACTS = ROOT / "docs" / "research" / "hermes-structure.md"
 REPO_URL = "https://github.com/NousResearch/hermes-agent.git"
 REF_RE = re.compile(r"`([^`]+)`(?:\s*\(([^)]*)\))?")
+CLONE_ATTEMPTS = 4
+# Rate limits, server errors and dropped connections are worth another try.
+# A missing tag or bad URL is not.
+TRANSIENT_CLONE_RE = re.compile(
+    r"\b(?:429|500|502|503|504)\b|too many requests|rate limit|timed out|"
+    r"could not resolve host|connection (?:reset|refused|timed out)|early eof|"
+    r"unexpected disconnect|remote end hung up",
+    re.IGNORECASE,
+)
+_sleep = time.sleep
 
 LABELS = {
     "file": "file exists",
@@ -293,30 +304,40 @@ def checkout_tag(tag: str) -> Path:
         release = validate_tag(tag)
     except PinError as exc:
         raise VerifyError(str(exc)) from None
-    dest = Path(tempfile.mkdtemp(prefix="hermes-facts-"))
-    proc = subprocess.run(
-        [
-            "git",
-            "clone",
-            "--quiet",
-            "--depth",
-            "1",
-            "--branch",
-            release,
-            REPO_URL,
-            str(dest),
-        ],
-        capture_output=True,
-        text=True,
-        env=_clone_env(),
-        check=False,
-    )
-    if proc.returncode != 0:
+    for attempt in range(CLONE_ATTEMPTS):
+        dest = Path(tempfile.mkdtemp(prefix="hermes-facts-"))
+        proc = subprocess.run(
+            [
+                "git",
+                "clone",
+                "--quiet",
+                "--depth",
+                "1",
+                "--branch",
+                release,
+                REPO_URL,
+                str(dest),
+            ],
+            capture_output=True,
+            text=True,
+            env=_clone_env(),
+            check=False,
+        )
+        if proc.returncode == 0:
+            return dest
         shutil.rmtree(dest, ignore_errors=True)
         detail = redact((proc.stderr or proc.stdout or "git clone failed").strip())
         last = detail.splitlines()[-1] if detail else "git clone failed"
-        raise VerifyError(f"Could not fetch Hermes tag {release}: {last[:300]}")
-    return dest
+        if attempt == CLONE_ATTEMPTS - 1 or not TRANSIENT_CLONE_RE.search(detail):
+            raise VerifyError(f"Could not fetch Hermes tag {release}: {last[:300]}")
+        wait = min(60.0, 5.0 * 2**attempt)
+        print(
+            f"git clone hit a transient error; retrying in {wait:.0f}s "
+            f"(attempt {attempt + 2} of {CLONE_ATTEMPTS})",
+            file=sys.stderr,
+        )
+        _sleep(wait)
+    raise VerifyError(f"Could not fetch Hermes tag {release}")
 
 
 def render_report(label: str, facts_path: Path, outcomes: list[Outcome]) -> str:
