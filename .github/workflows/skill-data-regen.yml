@@ -30,7 +30,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       fetch_failures: ${{ steps.fetch_outcome.outputs.failures }}
-    steps:
+    steps: &regen_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -42,9 +42,12 @@ jobs:
       # Each step downloads upstream again through the connector's egress policy and
       # rewrites the shipped data only when upstream changed, or when the copy needs
       # a new retrieval date before connectors refuse it as too old.
+      # Each fetch step has its own timeout, so one stalled source fails its step
+      # instead of running the job into its timeout and cancelling the rest (#344).
       - name: ISM OSCAL catalogues (latest release plus the one before)
         id: ism
         continue-on-error: true
+        timeout-minutes: 8
         # The release lookup uses the GitHub API. The job token lifts it off the
         # shared anonymous rate limit that made scheduled runs fail with 403 (#290).
         env:
@@ -59,6 +62,7 @@ jobs:
       - name: Essential Eight maturity data and ASD Essentials chapters
         id: e8
         continue-on-error: true
+        timeout-minutes: 12
         run: |
           set -euo pipefail
           if [ "${{ inputs.force }}" = "true" ]; then
@@ -69,6 +73,7 @@ jobs:
       - name: AU reporting obligations (reviewed reference data)
         id: aureg
         continue-on-error: true
+        timeout-minutes: 3
         run: |
           # These quotes and deadlines require source review. Do not restamp them
           # or claim a live refresh when only rebuilding the local hash manifest.
@@ -118,20 +123,38 @@ jobs:
           if-no-files-found: ignore
           path: ${{ steps.artifact_paths.outputs.paths }}
 
-  fetch-failed:
+  # Hosted macOS runners are sometimes not acquired at all ("not acquired by Runner
+  # of type hosted even after multiple attempts"), which cancels the regen job before
+  # any step runs (#344). Run the same steps on Ubuntu instead, so the sources that
+  # do answer still reach a pull request.
+  regen-fallback:
     needs: regen
-    if: needs.regen.outputs.fetch_failures != ''
+    if: ${{ !cancelled() && needs.regen.result == 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      fetch_failures: ${{ steps.fetch_outcome.outputs.failures }}
+    steps: *regen_steps
+
+  fetch-failed:
+    needs: [regen, regen-fallback]
+    if: >-
+      ${{ !cancelled() && (needs.regen.outputs.fetch_failures != ''
+      || needs.regen-fallback.outputs.fetch_failures != '') }}
     runs-on: ubuntu-latest
     steps:
       - name: Fail the run for sources that could not be refreshed
         env:
-          FAILURES: ${{ needs.regen.outputs.fetch_failures }}
+          FAILURES: ${{ needs.regen.outputs.fetch_failures || needs.regen-fallback.outputs.fetch_failures }}
         run: |
           echo "::error title=Skill data not refreshed::regen failed for: $FAILURES. See the regen job log."
           exit 1
 
   pr:
-    needs: regen
+    needs: [regen, regen-fallback]
+    if: >-
+      ${{ !cancelled() && (needs.regen.result == 'success'
+      || needs.regen-fallback.result == 'success') }}
     uses: ./.github/workflows/data-update-pr.yml
     with:
       artifact: skill-data

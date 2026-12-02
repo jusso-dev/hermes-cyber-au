@@ -19,6 +19,7 @@ import logging
 import os
 import sys
 import tempfile
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
@@ -33,6 +34,7 @@ from .expiry import reconcile_indicators, reconcile_kev
 # Cache states that mean the payload came from upstream within its lifetime.
 _LIVE = {"miss", "hit", "direct", "http11"}
 _EPSS_BATCH = 100
+_SLEEP = time.sleep
 
 
 @dataclass
@@ -55,6 +57,7 @@ class Result:
 class _Run:
     store: bool
     kev_catalog: dict | None = None
+    asd_retry_pauses: tuple[int, ...] = ()
 
 
 def main(argv: list[str]) -> int:
@@ -69,10 +72,22 @@ def main(argv: list[str]) -> int:
         "--kev-snapshot",
         help="Write the freshly fetched CISA KEV catalogue to this local file",
     )
+    parser.add_argument(
+        "--asd-retry-pauses",
+        default="",
+        help="Comma separated seconds to wait before each retry of ASD feeds not fetched live",
+    )
     try:
         args = parser.parse_args(argv)
     except SystemExit as exc:
         return int(exc.code or 0)
+    try:
+        pauses = tuple(int(part) for part in _split(args.asd_retry_pauses))
+    except ValueError:
+        pauses = (-1,)
+    if any(pause < 0 for pause in pauses):
+        print("refresh failed: --asd-retry-pauses takes whole seconds", file=sys.stderr)
+        return 2
 
     required = _split(args.sources)
     optional = [key for key in _split(args.optional_sources) if key not in required]
@@ -95,7 +110,7 @@ def main(argv: list[str]) -> int:
     # first line of output, which must be the summary.
     logging.getLogger("httpx").setLevel(logging.WARNING)
 
-    run = _Run(store=args.store)
+    run = _Run(store=args.store, asd_retry_pauses=pauses)
     results = [_refresh_one(key, run) for key in selected]
     if args.kev_snapshot:
         kev = next(result for result in results if result.source == "kev")
@@ -135,16 +150,31 @@ def _refresh_one(key: str, run: _Run) -> Result:
 def _asd(result: Result, run: _Run) -> None:
     from cyberau_asd_acsc import source
 
-    problems = []
-    for feed in source.FEEDS:
-        items, live, warning = source.poll_feed(feed)
-        if not live:
-            problems.append(warning or f"{feed} was not fetched live")
-            continue
-        result.rows.extend(items)
+    # cyber.gov.au can stall for minutes from CI runners (#344). Only feeds that were
+    # not fetched live are polled again: a feed that already answered would come back
+    # from the HTTP cache and no longer count as live.
+    fetched: dict[str, list[dict]] = {}
+    problems: dict[str, str] = {}
+    pending = list(source.FEEDS)
+    pauses = list(run.asd_retry_pauses)
+    while True:
+        for feed in pending:
+            items, live, warning = source.poll_feed(feed)
+            if live:
+                fetched[feed] = items
+                problems.pop(feed, None)
+            else:
+                problems[feed] = warning or f"{feed} was not fetched live"
+        pending = [feed for feed in source.FEEDS if feed in problems]
+        if not pending or not pauses:
+            break
+        pause = pauses.pop(0)
+        print(f"asd: {', '.join(pending)} not fetched live, retrying in {pause}s", file=sys.stderr)
+        _SLEEP(pause)
+    result.rows = [item for feed in source.FEEDS for item in fetched.get(feed, [])]
     result.items = len(result.rows)
     if problems:
-        result.fail("; ".join(problems))
+        result.fail("; ".join(problems[feed] for feed in source.FEEDS if feed in problems))
         return
     if run.store:
         result.stored = _store_advisories(

@@ -122,6 +122,8 @@ def test_public_refresh_passes_supported_sources_and_opens_status_pr(tmp_path, g
             "feeds/catalogue.yaml",
             "--summary",
             "PR_BODY.md",
+            "--asd-retry-pauses",
+            "180",
         ]
     ]
     assert github_output.read_text().strip() == "open_pr=true"

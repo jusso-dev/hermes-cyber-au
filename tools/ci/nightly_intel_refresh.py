@@ -27,6 +27,10 @@ ROOT = Path(__file__).resolve().parents[2]
 
 # Every public source with a refresh adapter in the plugin's store.refresh.
 PUBLIC_SOURCES = "asd,kev,epss,auscert,feodo"
+# cyber.gov.au can stall for minutes from hosted runners (#344). ASD feeds that were
+# not fetched live are polled again after this pause. The ASD connector allows two
+# polls per feed in ten minutes, so a second retry would only hit its rate limit.
+ASD_RETRY_PAUSES = "180"
 
 REFUSAL_PREFIX = "Refusing paths outside the data directories:"
 
@@ -148,7 +152,17 @@ def scrub_file(path: Path, env: Mapping[str, str]) -> None:
 
 
 def refresh_args(sources: str, catalogue: str, summary: str) -> list[str]:
-    return ["refresh", "--sources", sources, "--catalogue", catalogue, "--summary", summary]
+    return [
+        "refresh",
+        "--sources",
+        sources,
+        "--catalogue",
+        catalogue,
+        "--summary",
+        summary,
+        "--asd-retry-pauses",
+        ASD_RETRY_PAUSES,
+    ]
 
 
 def run_cyberau(args: Sequence[str], env: Mapping[str, str]) -> CommandResult:
