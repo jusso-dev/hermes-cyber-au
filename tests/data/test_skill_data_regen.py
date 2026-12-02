@@ -298,7 +298,35 @@ def test_workflow_skips_missing_sources_and_pins_actions():
     assert "DATA_PR_TOKEN: ${{ secrets.DATA_PR_TOKEN }}" in text
     document = yaml.safe_load(text)
     assert document["permissions"] == {"contents": "read"}
-    assert set(document["jobs"]) == {"regen", "fetch-failed", "pr"}
+    assert set(document["jobs"]) == {"regen", "regen-fallback", "fetch-failed", "pr"}
+
+
+def test_regen_falls_back_to_ubuntu_when_macos_is_not_acquired():
+    """#344: a macOS runner that is never acquired cancels the job before any step."""
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    primary, fallback = jobs["regen"], jobs["regen-fallback"]
+    assert primary["runs-on"] == "macos-latest"
+    assert fallback["runs-on"] == "ubuntu-latest"
+    assert fallback["needs"] == "regen"
+    assert "needs.regen.result == 'cancelled'" in fallback["if"]
+    assert "!cancelled()" in fallback["if"]
+    assert fallback["steps"] == primary["steps"]
+    assert fallback["outputs"] == primary["outputs"]
+    for name in ("pr", "fetch-failed"):
+        assert jobs[name]["needs"] == ["regen", "regen-fallback"]
+        assert "!cancelled()" in jobs[name]["if"]
+    assert "needs.regen-fallback.outputs.fetch_failures" in jobs["fetch-failed"]["if"]
+    assert "needs.regen-fallback.result == 'success'" in jobs["pr"]["if"]
+
+
+def test_each_fetch_step_times_out_inside_the_job():
+    """#344: a stalled source fails its own step rather than cancelling the job."""
+    job = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]["regen"]
+    steps = {step.get("id"): step for step in job["steps"]}
+    limits = [steps[key]["timeout-minutes"] for key in ("ism", "e8", "aureg")]
+    for key in ("ism", "e8", "aureg"):
+        assert steps[key]["continue-on-error"] is True
+    assert sum(limits) < job["timeout-minutes"] - 5
 
 
 def test_actionlint_on_the_copied_layout():

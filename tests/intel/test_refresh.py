@@ -158,6 +158,80 @@ def test_optional_sources_do_not_fail(feeds, capsys):
     assert any(line.startswith("asd fail") for line in out)
 
 
+def test_asd_retries_only_the_feeds_not_fetched_live(monkeypatch, capsys):
+    """#344: a cyber.gov.au stall is waited out, and feeds already live are not refetched."""
+    from cyberau_asd_acsc import source as asd
+
+    calls = []
+    slept = []
+
+    def poll_feed(feed):
+        calls.append(feed)
+        if feed == "alerts" and calls.count("alerts") == 1:
+            return (
+                [],
+                False,
+                "ASD alerts is unavailable: fetch failed: The read operation timed out",
+            )
+        return ([dict(ASD_ITEM)] if feed == "alerts" else []), True, ""
+
+    monkeypatch.setattr(asd, "poll_feed", poll_feed)
+    _patch_sleep(monkeypatch, slept)
+    code = main(["refresh", "--sources", "asd", "--asd-retry-pauses", "180"])
+    out = capsys.readouterr()
+    assert code == 0, out
+    assert out.out.splitlines()[0] == "refresh ok: asd 1"
+    assert slept == [180]
+    assert calls == [*asd.FEEDS, "alerts"]
+    assert "retrying in 180s" in out.err
+
+
+def test_asd_still_fails_after_its_retries(monkeypatch, capsys):
+    from cyberau_asd_acsc import source as asd
+
+    calls = []
+    slept = []
+
+    def poll_feed(feed):
+        calls.append(feed)
+        return [], False, f"ASD {feed} is unavailable: fetch failed: The read operation timed out"
+
+    monkeypatch.setattr(asd, "poll_feed", poll_feed)
+    _patch_sleep(monkeypatch, slept)
+    code = main(["refresh", "--sources", "asd", "--asd-retry-pauses", "5,7"])
+    out = capsys.readouterr().out.splitlines()
+    assert code == 1
+    assert out[0].startswith("refresh failed: asd: ASD alerts is unavailable")
+    assert slept == [5, 7]
+    assert len(calls) == 3 * len(asd.FEEDS)
+
+
+def test_asd_is_not_retried_without_pauses(monkeypatch, capsys):
+    from cyberau_asd_acsc import source as asd
+
+    calls = []
+    slept = []
+    monkeypatch.setattr(asd, "poll_feed", lambda feed: calls.append(feed) or ([], False, ""))
+    _patch_sleep(monkeypatch, slept)
+    assert main(["refresh", "--sources", "asd"]) == 1
+    assert slept == []
+    assert calls == list(asd.FEEDS)
+    assert "asd fail 0 items (alerts was not fetched live;" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("value", ["soon", "-1", "1.5"])
+def test_asd_retry_pauses_must_be_whole_seconds(value, capsys):
+    assert main(["refresh", "--sources", "asd", "--asd-retry-pauses", value]) == 2
+    assert "--asd-retry-pauses takes whole seconds" in capsys.readouterr().err
+
+
+def _patch_sleep(monkeypatch, slept):
+    """Record the pauses refresh takes between ASD retries instead of sleeping."""
+    from store import refresh
+
+    monkeypatch.setattr(refresh, "_SLEEP", slept.append)
+
+
 def test_sources_without_an_adapter_are_refused_not_skipped(capsys):
     for name in ("attack", "abusech", "otx", "radar"):
         assert main(["refresh", "--sources", "kev", "--optional-sources", name]) == 2
