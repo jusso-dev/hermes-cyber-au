@@ -10,6 +10,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOW = ROOT / ".github/workflows/nightly-intel-refresh.yml"
@@ -234,3 +235,9 @@ def test_workflow_pins_actions_and_only_publishes_status():
     for line in text.splitlines():
         if "uses: actions/" in line:
             assert re.search(r"@[0-9a-f]{40} # v[0-9]+[.][0-9]+[.][0-9]+$", line)
+
+
+def test_refresh_runs_on_macos_where_cyber_gov_au_answers():
+    """#348: every ASD feed times out from hosted Ubuntu runners, retry or not."""
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    assert jobs["refresh"]["runs-on"] == "macos-latest"

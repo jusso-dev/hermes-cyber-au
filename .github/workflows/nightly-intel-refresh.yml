@@ -18,7 +18,10 @@ permissions:
 
 jobs:
   refresh:
-    runs-on: ubuntu-latest
+    # cyber.gov.au times out from hosted Ubuntu runners on every feed, and a retry from
+    # the same runner does not help (#344, #348). daily-brief and skill-data-regen fetch
+    # the same feeds from macOS without timeouts.
+    runs-on: macos-latest
     timeout-minutes: 45
     outputs:
       open_pr: ${{ steps.intel.outputs.open_pr }}
