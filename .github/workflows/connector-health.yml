@@ -15,9 +15,11 @@ permissions:
 
 jobs:
   health:
-    runs-on: ubuntu-latest
+    # Australian government endpoints (irap on cyber.gov.au, pspf on
+    # protectivesecurity.gov.au) repeatedly time out from hosted Ubuntu runners.
+    runs-on: macos-latest
     timeout-minutes: 20
-    steps:
+    steps: &health_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -52,3 +54,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci/open_health_issues.py --kind connector --input health.json --close-recovered
+
+  # Hosted macOS runners are sometimes not acquired under capacity constraints,
+  # which cancels the primary job before any step runs. Fall back to Ubuntu so
+  # non-ASD connectors are still probed.
+  health-fallback:
+    needs: health
+    if: ${{ !cancelled() && needs.health.result == 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps: *health_steps

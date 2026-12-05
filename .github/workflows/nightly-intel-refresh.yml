@@ -26,7 +26,7 @@ jobs:
     outputs:
       open_pr: ${{ steps.intel.outputs.open_pr }}
       outcome: ${{ steps.intel.outcome }}
-    steps:
+    steps: &refresh_steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -57,8 +57,10 @@ jobs:
             PR_BODY.md
 
   pr:
-    needs: refresh
-    if: needs.refresh.outputs.open_pr == 'true'
+    needs: [refresh, refresh-fallback]
+    if: >-
+      ${{ !cancelled() && (needs.refresh.outputs.open_pr == 'true'
+      || needs.refresh-fallback.outputs.open_pr == 'true') }}
     uses: ./.github/workflows/data-update-pr.yml
     with:
       artifact: intel-refresh
@@ -73,11 +75,26 @@ jobs:
       pull-requests: write
 
   refresh-failed:
-    needs: refresh
-    if: needs.refresh.outputs.outcome == 'failure'
+    needs: [refresh, refresh-fallback]
+    if: >-
+      ${{ !cancelled() && (needs.refresh.outputs.outcome == 'failure'
+      || needs.refresh-fallback.outputs.outcome == 'failure') }}
     runs-on: ubuntu-latest
     steps:
       - name: Fail the run when a required source did not refresh live
         run: |
           echo "::error title=Intel refresh failed::A required public source did not refresh live. See the refresh job log."
           exit 1
+
+  # Hosted macOS runners are sometimes not acquired under capacity constraints,
+  # which cancels the primary job before any step runs. Fall back to Ubuntu so
+  # non-ASD sources still refresh and record status.
+  refresh-fallback:
+    needs: refresh
+    if: ${{ !cancelled() && needs.refresh.result == 'cancelled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      open_pr: ${{ steps.intel.outputs.open_pr }}
+      outcome: ${{ steps.intel.outcome }}
+    steps: *refresh_steps

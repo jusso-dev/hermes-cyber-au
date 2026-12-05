@@ -13,6 +13,7 @@ the push.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import stat
@@ -198,7 +199,8 @@ def refuse() -> int:
 def open_pr() -> int:
     repo = repo_root()
     pattern = allowed_from_env()
-    branch = dated_branch(os.environ.get("BRANCH_PREFIX", ""), today_sydney())
+    prefix = os.environ.get("BRANCH_PREFIX", "")
+    branch = dated_branch(prefix, today_sydney())
     title = parse_title(os.environ.get("TITLE", ""))
     labels = parse_labels(os.environ.get("LABELS", ""))
     body_rel = parse_body_file(repo, os.environ.get("BODY_FILE", ""))
@@ -264,6 +266,7 @@ def open_pr() -> int:
             command.extend(["--label", label])
         _gh(command, repo, token)
         print("Opened a pull request.")
+        close_superseded_prs(repo, prefix, branch, token)
     return 0
 
 
@@ -354,6 +357,63 @@ def existing_pr(repo: Path, branch: str, token: str) -> str:
     if not number.isdigit():
         raise DataPrError("Could not read the existing pull request number.")
     return number
+
+
+def close_superseded_prs(repo: Path, prefix: str, current_branch: str, token: str) -> list[str]:
+    """Close older open data PRs from the same branch prefix so daily runs do not pile up."""
+    try:
+        result = _gh(
+            [
+                "pr",
+                "list",
+                "--base",
+                "main",
+                "--state",
+                "open",
+                "--limit",
+                "50",
+                "--json",
+                "number,headRefName",
+            ],
+            repo,
+            token,
+        )
+        rows = json.loads(result.stdout.strip() or "[]")
+    except (DataPrError, json.JSONDecodeError) as exc:
+        print(f"Warning: could not list superseded pull requests: {exc}", file=sys.stderr)
+        return []
+    if not isinstance(rows, list):
+        return []
+    branch_prefix = f"{prefix}/"
+    closed: list[str] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        head = str(row.get("headRefName") or "")
+        number = str(row.get("number") or "")
+        if not number.isdigit() or head == current_branch or not head.startswith(branch_prefix):
+            continue
+        try:
+            _gh(
+                [
+                    "pr",
+                    "close",
+                    number,
+                    "--comment",
+                    f"Superseded by `{current_branch}`.",
+                    "--delete-branch",
+                ],
+                repo,
+                token,
+            )
+            closed.append(number)
+            print(f"Closed superseded pull request {number}.")
+        except DataPrError as exc:
+            print(
+                f"Warning: could not close superseded pull request {number}: {exc}",
+                file=sys.stderr,
+            )
+    return closed
 
 
 def changed_paths(repo: Path) -> list[str]:
