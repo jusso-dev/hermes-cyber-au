@@ -241,3 +241,13 @@ def test_refresh_runs_on_macos_where_cyber_gov_au_answers():
     """#348: every ASD feed times out from hosted Ubuntu runners, retry or not."""
     jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
     assert jobs["refresh"]["runs-on"] == "macos-latest"
+    fallback = jobs["refresh-fallback"]
+    assert fallback["runs-on"] == "ubuntu-latest"
+    assert fallback["needs"] == "refresh"
+    assert "needs.refresh.result == 'cancelled'" in fallback["if"]
+    assert "!cancelled()" in fallback["if"]
+    assert fallback["steps"] == jobs["refresh"]["steps"]
+    assert fallback["outputs"] == jobs["refresh"]["outputs"]
+    for name in ("pr", "refresh-failed"):
+        assert jobs[name]["needs"] == ["refresh", "refresh-fallback"]
+        assert "!cancelled()" in jobs[name]["if"]

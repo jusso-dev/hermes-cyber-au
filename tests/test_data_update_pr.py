@@ -43,11 +43,18 @@ if os.environ.get("GH_FAKE_LEAK") == "1":
     raise SystemExit(1)
 command = sys.argv[1:3]
 if command == ["pr", "list"]:
-    existing = Path(os.environ["GH_EXISTING"])
-    if existing.exists():
-        sys.stdout.write(existing.read_text(encoding="utf-8"))
+    if "--head" in sys.argv:
+        existing = Path(os.environ["GH_EXISTING"])
+        if existing.exists():
+            sys.stdout.write(existing.read_text(encoding="utf-8"))
+    else:
+        superseded = Path(os.environ.get("GH_SUPERSEDED", ""))
+        if superseded.is_file():
+            sys.stdout.write(superseded.read_text(encoding="utf-8"))
+        else:
+            sys.stdout.write("[]\\n")
     raise SystemExit(0)
-if command in (["pr", "create"], ["pr", "edit"]):
+if command in (["pr", "create"], ["pr", "edit"], ["pr", "close"]):
     raise SystemExit(0)
 print("unexpected gh invocation", file=sys.stderr)
 raise SystemExit(1)
@@ -244,6 +251,53 @@ def test_second_run_updates_the_existing_pull_request(tmp_path: Path):
     assert edit == ["pr", "edit", "42", "--body-file", "PR_BODY.md"]
     assert "--label" not in edit
     assert _remote_heads(work, env) == {"main", "data/intel-refresh/2026-10-17"}
+
+
+def test_open_closes_superseded_pull_requests_for_same_prefix(tmp_path: Path):
+    work, _bare, env = _repo(tmp_path)
+    log = _install_gh(tmp_path, env)
+    superseded = tmp_path / "gh-superseded.json"
+    superseded.write_text(
+        json.dumps(
+            [
+                {"number": 10, "headRefName": "data/intel-refresh/2026-10-15"},
+                {"number": 11, "headRefName": "data/intel-refresh/2026-10-16"},
+                {"number": 12, "headRefName": "data/intel-refresh/2026-10-17"},
+                {"number": 13, "headRefName": "data/intel-refresh/2026-10-18"},
+                {"number": 14, "headRefName": "data/intel-refresh/2026-02-31"},
+                {"number": 15, "headRefName": "data/intel-refresh/manual"},
+                {"number": 16, "headRefName": "data/skill-regen/2026-10-16"},
+                {"number": 17, "headRefName": "fix/unrelated"},
+            ]
+        ),
+        encoding="utf-8",
+    )
+    env["GH_SUPERSEDED"] = str(superseded)
+    (work / "feeds" / "catalogue.yaml").write_text("new\n", encoding="utf-8")
+    (work / "PR_BODY.md").write_text("fresh\n", encoding="utf-8")
+    result = _run(work, env, "open")
+    assert result.returncode == 0, result.stderr
+    assert "Closed superseded pull request 10." in result.stdout
+    assert "Closed superseded pull request 11." in result.stdout
+    close_calls = [call for call in _gh_calls(log) if call[:2] == ["pr", "close"]]
+    assert close_calls == [
+        [
+            "pr",
+            "close",
+            "10",
+            "--comment",
+            "Superseded by `data/intel-refresh/2026-10-17`.",
+            "--delete-branch",
+        ],
+        [
+            "pr",
+            "close",
+            "11",
+            "--comment",
+            "Superseded by `data/intel-refresh/2026-10-17`.",
+            "--delete-branch",
+        ],
+    ]
 
 
 def test_no_change_does_not_open_a_pull_request(tmp_path: Path):

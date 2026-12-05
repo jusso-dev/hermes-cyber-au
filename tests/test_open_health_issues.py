@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SECRET = "super-secret-value"
@@ -328,3 +329,15 @@ def test_create_stops_when_a_label_cannot_be_created(monkeypatch):
     monkeypatch.setattr(subprocess, "run", fake_run)
     with pytest.raises(RuntimeError, match="403"):
         issues.GhCli().create("t", "b", ["connector-health"])
+
+
+def test_connector_health_workflow_runs_on_macos_with_ubuntu_fallback():
+    workflow = ROOT / ".github" / "workflows" / "connector-health.yml"
+    jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
+    primary, fallback = jobs["health"], jobs["health-fallback"]
+    assert primary["runs-on"] == "macos-latest"
+    assert fallback["runs-on"] == "ubuntu-latest"
+    assert fallback["needs"] == "health"
+    assert "needs.health.result == 'cancelled'" in fallback["if"]
+    assert "!cancelled()" in fallback["if"]
+    assert fallback["steps"] == primary["steps"]

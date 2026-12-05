@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools/ci/public_brief.py"
@@ -222,3 +223,15 @@ def test_workflow_is_least_privilege_and_keyless():
     assert "persist-credentials: false" in text
     assert "codebuild" not in text.casefold()
     assert "ANTHROPIC" not in text and "OPENAI" not in text
+
+
+def test_brief_falls_back_to_ubuntu_when_macos_is_not_acquired():
+    jobs = yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["jobs"]
+    primary, fallback = jobs["brief"], jobs["brief-fallback"]
+    assert primary["runs-on"] == "macos-latest"
+    assert fallback["runs-on"] == "ubuntu-latest"
+    assert fallback["needs"] == "brief"
+    assert "needs.brief.result == 'cancelled'" in fallback["if"]
+    assert "!cancelled()" in fallback["if"]
+    assert fallback["steps"] == primary["steps"]
+    assert fallback["permissions"] == primary["permissions"]
