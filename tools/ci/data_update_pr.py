@@ -361,6 +361,10 @@ def existing_pr(repo: Path, branch: str, token: str) -> str:
 
 def close_superseded_prs(repo: Path, prefix: str, current_branch: str, token: str) -> list[str]:
     """Close older open data PRs from the same branch prefix so daily runs do not pile up."""
+    branch_prefix = f"{prefix}/"
+    current_day = _parse_date(current_branch.removeprefix(branch_prefix))
+    if not current_branch.startswith(branch_prefix) or current_day is None:
+        return []
     try:
         result = _gh(
             [
@@ -371,7 +375,7 @@ def close_superseded_prs(repo: Path, prefix: str, current_branch: str, token: st
                 "--state",
                 "open",
                 "--limit",
-                "50",
+                "1000",
                 "--json",
                 "number,headRefName",
             ],
@@ -384,14 +388,16 @@ def close_superseded_prs(repo: Path, prefix: str, current_branch: str, token: st
         return []
     if not isinstance(rows, list):
         return []
-    branch_prefix = f"{prefix}/"
     closed: list[str] = []
     for row in rows:
         if not isinstance(row, dict):
             continue
         head = str(row.get("headRefName") or "")
         number = str(row.get("number") or "")
-        if not number.isdigit() or head == current_branch or not head.startswith(branch_prefix):
+        if not number.isdigit() or not head.startswith(branch_prefix):
+            continue
+        head_day = _parse_date(head.removeprefix(branch_prefix))
+        if head_day is None or head_day >= current_day:
             continue
         try:
             _gh(
@@ -431,13 +437,18 @@ def repo_root() -> Path:
     return Path(result.stdout.strip())
 
 
-def _require_date(value: str, message: str) -> None:
+def _parse_date(value: str) -> datetime | None:
     if not _DATE_RE.fullmatch(value):
-        raise DataPrError(message)
+        return None
     try:
-        datetime.strptime(value, "%Y-%m-%d")
-    except ValueError as exc:
-        raise DataPrError(message) from exc
+        return datetime.strptime(value, "%Y-%m-%d")
+    except ValueError:
+        return None
+
+
+def _require_date(value: str, message: str) -> None:
+    if _parse_date(value) is None:
+        raise DataPrError(message)
 
 
 def _refuse_paths(paths: list[str]) -> int:

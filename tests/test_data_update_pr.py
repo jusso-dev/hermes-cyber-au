@@ -263,8 +263,11 @@ def test_open_closes_superseded_pull_requests_for_same_prefix(tmp_path: Path):
                 {"number": 10, "headRefName": "data/intel-refresh/2026-10-15"},
                 {"number": 11, "headRefName": "data/intel-refresh/2026-10-16"},
                 {"number": 12, "headRefName": "data/intel-refresh/2026-10-17"},
-                {"number": 13, "headRefName": "data/skill-regen/2026-10-16"},
-                {"number": 14, "headRefName": "fix/unrelated"},
+                {"number": 13, "headRefName": "data/intel-refresh/2026-10-18"},
+                {"number": 14, "headRefName": "data/intel-refresh/2026-02-31"},
+                {"number": 15, "headRefName": "data/intel-refresh/manual"},
+                {"number": 16, "headRefName": "data/skill-regen/2026-10-16"},
+                {"number": 17, "headRefName": "fix/unrelated"},
             ]
         ),
         encoding="utf-8",
