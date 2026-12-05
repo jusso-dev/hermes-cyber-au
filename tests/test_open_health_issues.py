@@ -341,3 +341,7 @@ def test_connector_health_workflow_runs_on_macos_with_ubuntu_fallback():
     assert "needs.health.result == 'cancelled'" in fallback["if"]
     assert "!cancelled()" in fallback["if"]
     assert fallback["steps"] == primary["steps"]
+    probe_step = next(
+        step for step in primary["steps"] if "cyberau-mcp health" in str(step.get("run", ""))
+    )
+    assert probe_step["env"]["GITHUB_TOKEN"] == "${{ github.token }}"

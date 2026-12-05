@@ -425,3 +425,22 @@ def test_vuln_feed_recent_unreachable_upstream_is_a_warning():
     envelope = source.vuln_feed_recent("metasploit")
     assert envelope["data"] is None
     assert envelope["warnings"]
+
+
+def test_ghsa_health_sends_optional_github_token_only_to_github(monkeypatch):
+    seen: list = []
+    token = "ghp_secretvalue123456789012345678901234"
+    monkeypatch.setenv("GITHUB_TOKEN", token)
+    _serve(
+        {
+            source.GHSA_API: "[]",
+            f"{source.OSV_BUCKET}/npm/modified_id.csv": "2026-10-23T01:00:00Z,MAL-2026-1\n",
+        },
+        seen,
+    )
+    probe = source.connector().health(live=True)
+    assert probe.ok
+    ghsa_req = next(req for req in seen if req.url.host == "api.github.com")
+    osv_req = next(req for req in seen if req.url.host != "api.github.com")
+    assert ghsa_req.headers["authorization"] == f"Bearer {token}"
+    assert "authorization" not in osv_req.headers

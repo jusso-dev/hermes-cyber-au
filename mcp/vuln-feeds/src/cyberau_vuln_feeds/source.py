@@ -20,7 +20,7 @@ from cyberau_common.egress import EgressDenied, EgressPolicy
 from cyberau_common.envelope import envelope, untrusted_text
 from cyberau_common.http import HttpClient, HttpError
 from cyberau_common.ratelimit import RateLimiter
-from cyberau_common.secrets import redact
+from cyberau_common.secrets import lookup, redact
 from cyberau_common.server import Connector, Probe, ToolSpec, register_connector
 from cyberau_common.snapshot import unavailable
 from pydantic import Field
@@ -241,13 +241,25 @@ def _post(http: Session, url: str, body: dict):
         raise FeedError("OSV did not return JSON") from None
 
 
-# GitHub Advisory Database (public REST, no token)
+# GitHub Advisory Database (public REST; optional GITHUB_TOKEN lifts the shared rate limit)
+
+
+def _ghsa_headers() -> dict[str, str]:
+    headers = {
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+    token = lookup("GITHUB_TOKEN")
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    return headers
 
 
 def fetch_ghsa(since: datetime, *, session: Session | None = None) -> Fetched:
     """Reviewed advisories and malware advisories published since ``since``."""
     result = Fetched()
     published = ">=" + since.astimezone(UTC).strftime("%Y-%m-%d")
+    headers = _ghsa_headers()
     with _session(session) as http:
         for kind in ("reviewed", "malware"):
             for page in range(1, _GHSA_PAGES + 1):
@@ -262,10 +274,7 @@ def fetch_ghsa(since: datetime, *, session: Session | None = None) -> Fetched:
                             "per_page": str(_GHSA_PAGE),
                             "page": str(page),
                         },
-                        headers={
-                            "Accept": "application/vnd.github+json",
-                            "X-GitHub-Api-Version": "2022-11-28",
-                        },
+                        headers=headers,
                         label=f"GitHub advisories ({kind})",
                     )
                 except FeedError as exc:
@@ -462,7 +471,7 @@ class _VulnFeedsConnector(Connector):
                 http.json(
                     GHSA_API,
                     params={"per_page": "1"},
-                    headers={"Accept": "application/vnd.github+json"},
+                    headers=_ghsa_headers(),
                     ttl=60,
                     label="GitHub advisories",
                 )
