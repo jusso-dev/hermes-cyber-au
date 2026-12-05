@@ -36,6 +36,8 @@ jobs:
             connector-health-state-
       - name: Probe every connector and validate live responses against stored schemas
         env:
+          # Lift GitHub API probes (sigma, vuln-feeds) off the shared anonymous rate limit.
+          GITHUB_TOKEN: ${{ github.token }}
           NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
           ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
           OTX_API_KEY: ${{ secrets.OTX_API_KEY }}
