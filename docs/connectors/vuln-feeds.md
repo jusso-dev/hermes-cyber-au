@@ -18,10 +18,11 @@ None for the daily feeds. The optional Dependabot alert read uses the owner's ow
 
 ## Environment variables
 
-No credential variable is declared for this connector.
+Credential values are read from the profile environment. Nothing on this page is a secret value.
 
 | Variable | Kind | Server `env` | `required_env` | Read in connector |
 |---|---|---|---|---|
+| `GITHUB_TOKEN` | credential | no | no | `lookup` |
 | `CYBERAU_DATA_DIR` | runtime | no | no | `os.environ.get` |
 | `CYBERAU_EGRESS_ALLOWLIST` | runtime | no | no | `os.environ.get` |
 | `CYBERAU_OFFLINE` | runtime | no | no | `os.environ.get` |
