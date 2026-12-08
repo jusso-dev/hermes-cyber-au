@@ -18,13 +18,13 @@ SKIP_BOOTSTRAP=0
 
 HERMES_INSTALL_URL=https://hermes-agent.nousresearch.com/install.sh
 # Pinned Hermes installer: the upstream scripts/install.sh at the commit the
-# v0.23.4 tag points to, checked against this SHA-256 before it runs. Keep
+# v0.23.6 tag points to, checked against this SHA-256 before it runs. Keep
 # HERMES_PIN_VERSION in step with tools/hermes_pin.txt. To refresh, run
 # tools/hermes_pin.py resolve <tag>, then tools/hermes_pin.py set <tag> with the
 # printed --digest, --commit and --installer-sha256. The weekly bump does this.
-HERMES_PIN_VERSION=v0.23.4
-HERMES_PIN_COMMIT=8fc0374447313e276f6b9a2764bfc750190c966a
-HERMES_PIN_SHA256=c73dad4dcf7c9ecadb98578e28cc763d23d7be3fa1b513545319038795493214
+HERMES_PIN_VERSION=v0.23.6
+HERMES_PIN_COMMIT=a6d60eda2aa6d0bf59189a79647ca8e35600a141
+HERMES_PIN_SHA256=8d965a522cc93defb2690c3928591fb0a2a8b85e8ed727efe385cf868a89068a
 HERMES_PINNED_URL=https://raw.githubusercontent.com/NousResearch/hermes-agent/$HERMES_PIN_COMMIT/scripts/install.sh
 REPO_URL=https://github.com/jusso-dev/hermes-cyber-au.git
 

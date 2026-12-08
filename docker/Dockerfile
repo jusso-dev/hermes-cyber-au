@@ -10,12 +10,12 @@
 
 # Base and tool images are pinned by digest. A tag can be moved; a digest
 # cannot. HERMES_DIGEST is the multi-arch index digest of
-# nousresearch/hermes-agent:v0.23.4. When HERMES_VERSION changes, update
+# nousresearch/hermes-agent:v0.23.6. When HERMES_VERSION changes, update
 # HERMES_DIGEST in the same commit (tests/test_docker_pins.py checks the
 # version named on the next line matches HERMES_VERSION).
-# HERMES_DIGEST version: v0.23.4
-ARG HERMES_VERSION=v0.23.4
-ARG HERMES_DIGEST=sha256:ef0650d523ee1b5ab32c779acabc446d9936869a9932591553688a62bcf0c42f
+# HERMES_DIGEST version: v0.23.6
+ARG HERMES_VERSION=v0.23.6
+ARG HERMES_DIGEST=sha256:0baca7f8fc79c3cac0b06d3537e8d2e98b5ee1283f2d7d73a763d42cabfa579b
 
 # uv 0.13.1 from Astral's published image, pinned by index digest. This
 # replaces piping https://astral.sh/uv/install.sh into a shell.
