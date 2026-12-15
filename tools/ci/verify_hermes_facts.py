@@ -34,6 +34,7 @@ from hermes_pin import PinError, redact, shown, validate_tag  # noqa: E402
 DEFAULT_FACTS = ROOT / "docs" / "research" / "hermes-structure.md"
 REPO_URL = "https://github.com/NousResearch/hermes-agent.git"
 REF_RE = re.compile(r"`([^`]+)`(?:\s*\(([^)]*)\))?")
+ENGLISH_DOCS = ("apps/docs/content/en/", "website/docs/")
 CLONE_ATTEMPTS = 4
 # Rate limits, server errors and dropped connections are worth another try.
 # A missing tag or bad URL is not.
@@ -219,9 +220,11 @@ class Tree:
         return found
 
     def _rank(self, path: str) -> tuple[int, int, str]:
-        if path.startswith("website/docs/"):
+        # English docs first. Hermes moved them from website/docs/ to
+        # apps/docs/content/en/; translations sit in sibling locale folders.
+        if path.startswith(ENGLISH_DOCS):
             tier = 0
-        elif "/i18n/" in path:
+        elif "/i18n/" in path or path.startswith("apps/docs/content/"):
             tier = 2
         else:
             tier = 1
