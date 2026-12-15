@@ -72,7 +72,7 @@ def test_real_notes_parse_into_the_three_check_kinds():
     facts = verify.parse_facts(NOTES.read_text(encoding="utf-8"))
     assert len(facts) == 48
     assert facts[0].checks == (
-        verify.Check("file", "website/docs/getting-started/installation.md"),
+        verify.Check("file", "apps/docs/content/en/getting-started/installation.md"),
     )
     assert "bash" in facts[0].summary
     assert any("stable|main" in fact.summary for fact in facts)
@@ -133,6 +133,25 @@ def test_checkout_passes_and_does_not_copy_upstream_text(tmp_path: Path):
     assert "website/docs/user-guide/security.md" in text
     assert "i18n" not in text
     assert "hermes_cli/profile_distribution.py" in text
+
+
+def test_current_docs_layout_prefers_english_over_translations(tmp_path: Path):
+    root = tmp_path / "hermes"
+    for locale, body in (("en", "Context File Injection Protection\n"), ("de", "wrong\n")):
+        folder = root / "apps" / "docs" / "content" / locale / "user-guide"
+        folder.mkdir(parents=True)
+        (folder / "security.md").write_text(body, encoding="utf-8")
+    tree = verify.Tree(root)
+    assert tree.resolve("security.md") == "apps/docs/content/en/user-guide/security.md"
+
+
+def test_notes_cite_no_retired_upstream_paths():
+    text = NOTES.read_text(encoding="utf-8")
+    facts = verify.parse_facts(text)
+    targets = [c.target for f in facts for c in f.checks] + [
+        c.bound for f in facts for c in f.checks if c.bound
+    ]
+    assert not [t for t in targets if t.startswith(("website/docs/", "optional-mcps/"))]
 
 
 def test_missing_symbol_fails(tmp_path: Path):
