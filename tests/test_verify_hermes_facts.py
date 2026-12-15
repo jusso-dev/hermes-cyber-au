@@ -137,7 +137,7 @@ def test_checkout_passes_and_does_not_copy_upstream_text(tmp_path: Path):
 
 def test_current_docs_layout_prefers_english_over_translations(tmp_path: Path):
     root = tmp_path / "hermes"
-    for locale, body in (("en", "Context File Injection Protection\n"), ("zh-Hans", "wrong\n")):
+    for locale, body in (("en", "Context File Injection Protection\n"), ("de", "wrong\n")):
         folder = root / "apps" / "docs" / "content" / locale / "user-guide"
         folder.mkdir(parents=True)
         (folder / "security.md").write_text(body, encoding="utf-8")
