@@ -272,6 +272,7 @@ def _is_blocked_ip(address: ipaddress.IPv4Address | ipaddress.IPv6Address, netwo
 
 def _resolve(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     found: list[ipaddress.IPv4Address | ipaddress.IPv6Address] = []
+    seen: set[ipaddress.IPv4Address | ipaddress.IPv6Address] = set()
     try:
         answers = socket.getaddrinfo(host, None)
     except OSError as exc:
@@ -279,5 +280,9 @@ def _resolve(host: str) -> list[ipaddress.IPv4Address | ipaddress.IPv6Address]:
     for family, _, _, _, sockaddr in answers:
         if family not in (socket.AF_INET, socket.AF_INET6):
             continue
-        found.append(ipaddress.ip_address(sockaddr[0]))
+        address = ipaddress.ip_address(sockaddr[0])
+        if address in seen:
+            continue
+        seen.add(address)
+        found.append(address)
     return found

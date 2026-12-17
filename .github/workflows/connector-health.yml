@@ -14,12 +14,13 @@ permissions:
   issues: write
 
 jobs:
+  # Australian government endpoints (irap on cyber.gov.au, pspf on
+  # protectivesecurity.gov.au, scamwatch on scamwatch.gov.au) time out or return
+  # 403 from hosted Ubuntu runners. Run on macOS and merge with the Ubuntu job.
   health:
-    # Australian government endpoints (irap on cyber.gov.au, pspf on
-    # protectivesecurity.gov.au) repeatedly time out from hosted Ubuntu runners.
     runs-on: macos-latest
     timeout-minutes: 20
-    steps: &health_steps
+    steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -31,8 +32,9 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/cyberau/connector-health-state.json
-          key: connector-health-state-${{ github.run_id }}
+          key: connector-health-state-macos-${{ github.run_id }}
           restore-keys: |
+            connector-health-state-macos-
             connector-health-state-
       - name: Probe every connector and validate live responses against stored schemas
         env:
@@ -50,19 +52,84 @@ jobs:
           echo "exit=$?" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
+          name: connector-health-macos
+          path: health.json
+
+  # Hosted macOS runners cannot connect to crt.sh and are sometimes cancelled
+  # before acquisition under capacity constraints. Run Ubuntu in parallel so
+  # crt.sh and non-AU-gov connectors are always probed.
+  health-ubuntu:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - run: python -m pip install "uv<1"
+      - run: uv sync --project mcp --all-packages --frozen
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/cyberau/connector-health-state.json
+          key: connector-health-state-ubuntu-${{ github.run_id }}
+          restore-keys: |
+            connector-health-state-ubuntu-
+            connector-health-state-
+      - name: Probe every connector on Ubuntu
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          NVD_API_KEY: ${{ secrets.NVD_API_KEY }}
+          ABUSECH_AUTH_KEY: ${{ secrets.ABUSECH_AUTH_KEY }}
+          OTX_API_KEY: ${{ secrets.OTX_API_KEY }}
+          GREYNOISE_API_KEY: ${{ secrets.GREYNOISE_API_KEY }}
+          CLOUDFLARE_RADAR_API_TOKEN: ${{ secrets.CLOUDFLARE_RADAR_API_TOKEN }}
+          CYBERAU_DATA_DIR: ${{ runner.temp }}/cyberau
+        run: |
+          set +e
+          uv run --project mcp cyberau-mcp health --all --live --schema-drift --json health-ubuntu.json
+          echo "exit=$?" >> "$GITHUB_ENV"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: connector-health-ubuntu
+          path: health-ubuntu.json
+
+  report:
+    needs: [health, health-ubuntu]
+    # Use always() so a runner-acquisition cancellation on macOS still merges
+    # and reports the Ubuntu results instead of skipping the whole run.
+    if: ${{ always() && (needs.health.result == 'success' || needs.health-ubuntu.result == 'success') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Download macOS health report
+        if: ${{ needs.health.result == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: connector-health-macos
+          path: reports/macos
+      - name: Download Ubuntu health report
+        if: ${{ needs.health-ubuntu.result == 'success' }}
+        continue-on-error: true
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: connector-health-ubuntu
+          path: reports/ubuntu
+      - name: Merge runner health reports
+        run: |
+          python3 tools/ci/merge_health_reports.py \
+            --macos reports/macos/health.json \
+            --ubuntu reports/ubuntu/health-ubuntu.json \
+            --output health.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
           name: connector-health
           path: health.json
       - name: Open, update or close health issues
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci/open_health_issues.py --kind connector --input health.json --close-recovered
-
-  # Hosted macOS runners are sometimes not acquired under capacity constraints,
-  # which cancels the primary job before any step runs. Fall back to Ubuntu so
-  # non-ASD connectors are still probed.
-  health-fallback:
-    needs: health
-    if: ${{ !cancelled() && needs.health.result == 'cancelled' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps: *health_steps

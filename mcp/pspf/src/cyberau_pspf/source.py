@@ -169,18 +169,27 @@ class _PspfConnector(Connector):
             _limit("pspf:health", rate=24 / 86400, burst=3)
         except RateLimited:
             return Probe(self.key, False, "live probe budget spent, try again later")
-        text, _cache, warning, _method = _fetch_page(REQUIREMENTS_URL, force_live=True)
-        if not text:
-            return Probe(self.key, False, warning or "PSPF live fetch failed")
-        parsed = _parse_document(text, REQUIREMENTS_URL)
-        if parsed is None:
-            return Probe(self.key, False, "PSPF live page was not usable")
-        problem = schema_drift(parsed) or _response_problem(parsed)
-        if problem:
-            return Probe(self.key, False, problem)
-        if not parsed["requirements"] and not parsed["directions"]:
-            return Probe(self.key, False, "live probe returned no PSPF records")
-        return Probe(self.key, True, "live ok")
+        last_reason = "live probe returned no PSPF records"
+        skip_direct = False
+        # Probe directions first: the publications-library page can sit behind an
+        # Akamai interstitial while the directions page serves live PSPF records.
+        for url in (DIRECTIONS_URL, REQUIREMENTS_URL):
+            text, _cache, warning, used = _fetch_page(url, force_live=True, skip_direct=skip_direct)
+            skip_direct = skip_direct or used in {"http11", "failed"}
+            if not text:
+                last_reason = warning or "PSPF live fetch failed"
+                continue
+            parsed = _parse_document(text, url)
+            if parsed is None:
+                last_reason = "PSPF live page was not usable"
+                continue
+            problem = schema_drift(parsed) or _response_problem(parsed)
+            if problem:
+                return Probe(self.key, False, problem)
+            if parsed["requirements"] or parsed["directions"]:
+                return Probe(self.key, True, "live ok")
+            last_reason = "live probe returned no PSPF records"
+        return Probe(self.key, False, last_reason)
 
 
 def schema_drift(payload) -> str | None:

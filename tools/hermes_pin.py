@@ -233,9 +233,12 @@ def _plan(root: Path, tag: str) -> list[tuple[Path, str]]:
 
 def _atomic_write(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode = path.stat().st_mode & 0o777 if path.exists() else None
     temporary = path.with_name(f".{path.name}.tmp")
     try:
         temporary.write_text(text, encoding="utf-8", newline="\n")
+        if mode is not None:
+            temporary.chmod(mode)
         temporary.replace(path)
     finally:
         if temporary.exists():

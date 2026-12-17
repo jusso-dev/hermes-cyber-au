@@ -47,17 +47,18 @@ The release notes list every changed line in `SOUL.md`, every changed skill unde
 
 ## Known dependency advisories
 
-**DiskCache unsafe pickle (CVE-2025-69872, GHSA-w8v5-vhqr-4h9v), issue #180.** `mcp/uv.lock` pins `pysigma==1.5.1`, which depends on `diskcache==5.6.3`. GitHub lists no patched `diskcache` release. pySigma 2.0.2 and later replace it with the `diskcache-community` fork (`>=5.8.1,<6`), which adds `SafeDisk` and refuses pickled entries, and pySigma 2 opens its ATT&CK and D3FEND caches with `SafeDisk`.
+**DiskCache unsafe pickle (CVE-2025-69872, GHSA-w8v5-vhqr-4h9v), issue #180.** `mcp/uv.lock` pins `pysigma==1.5.1`, which depends on `diskcache`. Upstream `diskcache` released `5.6.4` on 15 December 2026, but the upstream diff contains only two 2024 SQLite partial-index changes and Trusted Publishing workflow updates; it does not fix unsafe pickle deserialisation, and GitHub lists no patched `diskcache` release. pySigma 2.0.2 and later replace it with the `diskcache-community` fork (`>=5.8.1,<6`), which adds `SafeDisk` and refuses pickled entries, and pySigma 2 opens its ATT&CK and D3FEND caches with `SafeDisk`.
 
-The upgrade cannot be resolved yet. Checked against PyPI on 28 November 2026:
+The upgrade cannot be resolved yet. Checked against PyPI on 17 December 2026:
 
 | Package | Latest release | pySigma it accepts |
 |---|---|---|
-| `pysigma-backend-elasticsearch` | 2.1.1 | `>=1.4.0,<2.0.0` |
+| `pysigma` | 2.5.0 | n/a |
+| `pysigma-backend-elasticsearch` | 2.3.0 | `>=2.4.0,<3.0.0` |
 | `pysigma-backend-kusto` | 1.0.1 | `>=1.0.0,<2.0.0` |
-| `pysigma-backend-splunk` | 3.0.1 | `>=2.0.1,<3.0.0` |
+| `pysigma-backend-splunk` | 3.3.0 | `>=2.0.1,<3.0.0` |
 
-The Elasticsearch backend has merged pySigma 2 support upstream (SigmaHQ/pySigma-backend-elasticsearch pull request 235) but has not released it. The Kusto backend has no pySigma 2 release or open change. The Sigma connector converts to all three targets, so moving to pySigma 2 now would mean dropping Kusto and Lucene conversion. That is not done.
+The Elasticsearch and Splunk backends both now ship pySigma 2 releases. The Kusto backend (`AttackIQ/pySigma-backend-kusto`) still requires `pysigma<2.0.0`; pySigma 2 support is open in pull request 52 (`feat: support pySigma 2`) and remains unreleased. The Sigma connector converts to all three targets, so moving to pySigma 2 now would mean dropping Kusto conversion. That is not done.
 
-Until both backends publish pySigma 2 releases, the limitation stays: the connector never imports DiskCache itself, and points pySigma's cache at a private, mode 700 directory under the connector data directory, so no other user can plant an entry for it to load (`mcp/sigma/src/cyberau_sigma/source.py`, `_private_pysigma_cache`). When the backends release, raise `pysigma` to `>=2.0.2,<3`, move the three backend pins, run `uv lock --project mcp`, confirm `diskcache==` is gone from `mcp/uv.lock`, and run `mcp/sigma/tests`.
+Until the Kusto backend publishes a pySigma 2 release, the limitation stays: the connector never imports DiskCache itself, and points pySigma's cache at a private, mode 700 directory under the connector data directory, so no other user can plant an entry for it to load (`mcp/sigma/src/cyberau_sigma/source.py`, `_private_pysigma_cache`). When the Kusto backend releases, raise `pysigma` to `>=2.4.0,<3`, move the three backend pins, run `uv lock --project mcp`, confirm `diskcache==` is gone from `mcp/uv.lock`, and run `mcp/sigma/tests`.
 

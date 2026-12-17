@@ -264,6 +264,22 @@ class TestEgress:
         with pytest.raises(EgressUnresolved):
             EgressPolicy(path, "demo").check("https://example.com/")
 
+    def test_connect_addresses_deduplicates_repeated_dns_entries(self, tmp_path: Path, monkeypatch):
+        path = tmp_path / "allow.yaml"
+        path.write_text("connectors:\n  demo:\n    hosts: [example.com]\n", encoding="utf-8")
+
+        def repeated(*_args, **_kwargs):
+            return [
+                (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", 0)),
+                (socket.AF_INET, socket.SOCK_DGRAM, 17, "", ("93.184.216.34", 0)),
+                (socket.AF_INET6, socket.SOCK_STREAM, 6, "", ("2606:2800:220:1::1", 0, 0, 0)),
+                (socket.AF_INET6, socket.SOCK_DGRAM, 17, "", ("2606:2800:220:1::1", 0, 0, 0)),
+            ]
+
+        monkeypatch.setattr(socket, "getaddrinfo", repeated)
+        addresses = EgressPolicy(path, "demo").connect_addresses("example.com")
+        assert [addr.compressed for addr in addresses] == ["93.184.216.34", "2606:2800:220:1::1"]
+
     def test_host_only_check_does_not_resolve(self, tmp_path: Path):
         def resolver(host):
             raise AssertionError("resolved")
