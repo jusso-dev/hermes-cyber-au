@@ -291,6 +291,36 @@ def test_live_health_and_malformed_page(monkeypatch):
     assert isinstance(warned["data"], list)
 
 
+def test_live_health_succeeds_from_directions_when_requirements_page_has_no_records(monkeypatch):
+    _live(monkeypatch)
+    interstitial = b"<html><head><title>&nbsp;</title></head><body></body></html>"
+
+    def pages(request: httpx.Request) -> httpx.Response:
+        if "pspf-page-2026" in str(request.url):
+            return httpx.Response(200, content=interstitial)
+        return httpx.Response(200, content=(FIXTURES / "home.html").read_bytes())
+
+    source._TRANSPORT = httpx.MockTransport(pages)
+    probe = connector().health(live=True)
+    assert probe.ok is True
+    assert probe.detail == "live ok"
+
+
+def test_live_health_falls_back_to_requirements_when_directions_page_has_no_records(monkeypatch):
+    _live(monkeypatch)
+    empty = b"<html><body><p>Empty</p></body></html>"
+
+    def pages(request: httpx.Request) -> httpx.Response:
+        if "pspf-page-2026" in str(request.url):
+            return httpx.Response(200, content=(FIXTURES / "requirements.html").read_bytes())
+        return httpx.Response(200, content=empty)
+
+    source._TRANSPORT = httpx.MockTransport(pages)
+    probe = connector().health(live=True)
+    assert probe.ok is True
+    assert probe.detail == "live ok"
+
+
 def test_cassettes_have_no_secrets():
     for name in ("pspf_search.yaml", "pspf_list_directions.yaml"):
         text = (FIXTURES / name).read_text(encoding="utf-8")

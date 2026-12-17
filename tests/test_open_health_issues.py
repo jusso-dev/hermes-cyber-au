@@ -331,17 +331,19 @@ def test_create_stops_when_a_label_cannot_be_created(monkeypatch):
         issues.GhCli().create("t", "b", ["connector-health"])
 
 
-def test_connector_health_workflow_runs_on_macos_with_ubuntu_fallback():
+def test_connector_health_workflow_runs_on_macos_and_ubuntu_and_merges():
     workflow = ROOT / ".github" / "workflows" / "connector-health.yml"
     jobs = yaml.safe_load(workflow.read_text(encoding="utf-8"))["jobs"]
-    primary, fallback = jobs["health"], jobs["health-fallback"]
-    assert primary["runs-on"] == "macos-latest"
-    assert fallback["runs-on"] == "ubuntu-latest"
-    assert fallback["needs"] == "health"
-    assert "needs.health.result == 'cancelled'" in fallback["if"]
-    assert "!cancelled()" in fallback["if"]
-    assert fallback["steps"] == primary["steps"]
-    probe_step = next(
-        step for step in primary["steps"] if "cyberau-mcp health" in str(step.get("run", ""))
-    )
-    assert probe_step["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
+    macos, ubuntu, report = jobs["health"], jobs["health-ubuntu"], jobs["report"]
+    assert macos["runs-on"] == "macos-latest"
+    assert ubuntu["runs-on"] == "ubuntu-latest"
+    assert report["runs-on"] == "ubuntu-latest"
+    assert report["needs"] == ["health", "health-ubuntu"]
+    assert "always()" in report["if"]
+    assert "needs.health.result == 'success'" in report["if"]
+    assert "needs.health-ubuntu.result == 'success'" in report["if"]
+    for job in (macos, ubuntu):
+        probe_step = next(
+            step for step in job["steps"] if "cyberau-mcp health" in str(step.get("run", ""))
+        )
+        assert probe_step["env"]["GITHUB_TOKEN"] == "${{ github.token }}"
