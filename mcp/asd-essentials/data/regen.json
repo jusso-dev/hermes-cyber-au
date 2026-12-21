@@ -3,11 +3,11 @@
   "files": [
     {
       "path": "mcp/asd-essentials/data/e8-maturity-v2026.09.4.json",
-      "sha256": "c4f26ae0042928ffd93f06b84d581ead607ee05db533a94f4855d0568d1d8d68"
+      "sha256": "95a8edc1bf25d7fc297d9c943fe921d52649e82a0f9d6b3a029bff02da536a6f"
     },
     {
-      "path": "mcp/asd-essentials/data/essentials-2026-12-16.json",
-      "sha256": "2bcb82d92184b4260721ea7dfc51226102bf4d4ee0e198e7b387dfe407923f15"
+      "path": "mcp/asd-essentials/data/essentials-2026-12-21.json",
+      "sha256": "8d1804c3c8bf60eccf2ba5a0e14247d606b52334a06b3569d9469a99114a55a4"
     }
   ],
   "source": "e8"
