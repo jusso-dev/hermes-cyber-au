@@ -362,11 +362,17 @@ def _shipped_retrieved_on() -> str | None:
 def _baseline_ids(tag: str, baseline: str) -> tuple[list[str] | None, str]:
     folder = _root() / tag
     # Published profiles do not change, so a shipped copy for this tag is current.
-    text = read_shipped(folder / _profile_name(baseline))
+    profile = folder / _profile_name(baseline)
+    text = read_shipped(profile)
     optional = baseline in E8_BASELINES
     # A shipped release holds every profile ASD published for it, so an absent E8
-    # profile next to its catalogue was not published.
-    unpublished = text is None and optional and (folder / "ISM_catalog.json").is_file()
+    # profile next to its catalogue was not published. An unreadable one was.
+    unpublished = (
+        text is None
+        and optional
+        and not profile.is_file()
+        and (folder / "ISM_catalog.json").is_file()
+    )
     if text is None and not unpublished and _override() is None and not runtime.offline():
         text, _cache, warning = _http(
             _profile_url(tag, baseline), api=False, ttl=7 * 86400, skip_cache=False

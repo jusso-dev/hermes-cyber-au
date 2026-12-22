@@ -307,3 +307,13 @@ def test_live_404_for_essential_eight_is_explained(monkeypatch):
     assert "v2027.03.1 does not publish the Essential Eight E8_ML2" in listed["warnings"][0]
     other = ism_list_baseline("SECRET", release="v2027.03.1")
     assert other["warnings"] == ["SECRET baseline snapshot is missing for v2027.03.1"]
+
+
+def test_unreadable_essential_eight_profile_is_not_called_unpublished(tmp_path, monkeypatch):
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(FIXTURES, snapshot)
+    (snapshot / "v2026.09.4" / "ISM_E8_ML1-baseline_profile.json").write_bytes(b"\xff\xfe")
+    monkeypatch.setenv("CYBERAU_ISM_SNAPSHOT", str(snapshot))
+    listed = ism_list_baseline("E8_ML1", release="v2026.09.4")
+    assert listed["data"] == []
+    assert listed["warnings"] == ["E8_ML1 baseline snapshot is missing for v2026.09.4"]
