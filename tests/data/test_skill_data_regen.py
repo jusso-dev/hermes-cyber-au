@@ -249,7 +249,12 @@ def test_shipped_ism_has_two_catalogues():
     for path in releases:
         payload = json.loads((path / "ISM_catalog.json").read_text(encoding="utf-8"))
         assert regen.count_controls(payload) > 500
-        assert len(list(path.glob("ISM_*-baseline_profile.json"))) == 8
+        profiles = {item.name for item in path.glob("ISM_*-baseline_profile.json")}
+        e8 = {f"ISM_{name}-baseline_profile.json" for name in ("E8_ML1", "E8_ML2", "E8_ML3")}
+        # Every classification baseline. ASD dropped Essential Eight from v2026.12.18 (#407),
+        # so a release has all three E8 profiles or none.
+        assert len(profiles - e8) == 5
+        assert profiles & e8 in (set(), e8)
 
 
 def test_regen_module_does_not_fetch():
