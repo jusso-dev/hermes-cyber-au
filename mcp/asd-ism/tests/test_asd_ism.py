@@ -1,4 +1,5 @@
 import json
+import shutil
 import time
 from datetime import date, timedelta
 from pathlib import Path
@@ -214,3 +215,95 @@ def test_rebuild_shipped_snapshot_writes_nothing_on_failure(tmp_path, monkeypatc
     with pytest.raises(RuntimeError):
         source.rebuild_shipped_snapshot(tmp_path / "data")
     assert not (tmp_path / "data").exists()
+
+
+def _upstream_without_e8(missing):
+    """Mock ism-oscal where the newest release has no profile for each baseline in ``missing``."""
+    catalog = (FIXTURES / "v2026.09.4" / "ISM_catalog.json").read_bytes()
+    profile = (FIXTURES / "v2026.09.4" / "ISM_E8_ML1-baseline_profile.json").read_bytes()
+    releases = json.dumps(
+        [
+            {"tag_name": "v2026.12.18", "published_at": "2026-12-21T01:14:10Z"},
+            {"tag_name": "v2026.09.4", "published_at": "2026-09-03T23:39:10Z"},
+        ]
+    ).encode()
+
+    def upstream(request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.url.host == "api.github.com":
+            return httpx.Response(200, content=releases)
+        if path.endswith("ISM_catalog.json"):
+            return httpx.Response(200, content=catalog)
+        if "/v2026.12.18/" in path and any(f"ISM_{name}-" in path for name in missing):
+            return httpx.Response(404, content=b"404: Not Found")
+        return httpx.Response(200, content=profile)
+
+    return httpx.MockTransport(upstream)
+
+
+def test_rebuild_accepts_release_without_essential_eight(tmp_path, monkeypatch):
+    # ASD dropped the E8 profiles from v2026.12.18 (#407).
+    monkeypatch.delenv("CYBERAU_OFFLINE")
+    monkeypatch.delenv("CYBERAU_ISM_SNAPSHOT")
+    source._TRANSPORT = _upstream_without_e8(source.E8_BASELINES)
+    destination = tmp_path / "data"
+    stale = destination / "v2026.12.18" / "ISM_E8_ML1-baseline_profile.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_text("{}", encoding="utf-8")
+    summary = source.rebuild_shipped_snapshot(destination, keep=2)
+    assert summary["kept"] == ["v2026.12.18", "v2026.09.4"]
+    newest = sorted(path.name for path in (destination / "v2026.12.18").glob("ISM_*_profile.json"))
+    assert newest == [
+        f"ISM_{name}-baseline_profile.json"
+        for name in sorted(set(source.BASELINES) - set(source.E8_BASELINES))
+    ]
+    assert len(list((destination / "v2026.09.4").glob("ISM_*-baseline_profile.json"))) == 8
+
+
+def test_rebuild_refuses_partial_essential_eight(tmp_path, monkeypatch):
+    monkeypatch.delenv("CYBERAU_OFFLINE")
+    monkeypatch.delenv("CYBERAU_ISM_SNAPSHOT")
+    source._TRANSPORT = _upstream_without_e8(("E8_ML3",))
+    with pytest.raises(RuntimeError, match="only some E8 profiles: E8_ML3"):
+        source.rebuild_shipped_snapshot(tmp_path / "data", keep=2)
+    assert not (tmp_path / "data").exists()
+
+
+def test_rebuild_still_requires_classification_baselines(tmp_path, monkeypatch):
+    monkeypatch.delenv("CYBERAU_OFFLINE")
+    monkeypatch.delenv("CYBERAU_ISM_SNAPSHOT")
+    source._TRANSPORT = _upstream_without_e8(("PROTECTED",))
+    with pytest.raises(RuntimeError, match="v2026.12.18 PROTECTED profile: upstream status 404"):
+        source.rebuild_shipped_snapshot(tmp_path / "data", keep=2)
+
+
+def test_baseline_explains_release_without_essential_eight(tmp_path, monkeypatch):
+    snapshot = tmp_path / "snapshot"
+    shutil.copytree(FIXTURES, snapshot)
+    newest = snapshot / "v2026.12.18"
+    newest.mkdir()
+    shutil.copy(snapshot / "v2026.09.4" / "ISM_catalog.json", newest / "ISM_catalog.json")
+    shutil.copy(
+        snapshot / "v2026.09.4" / "ISM_PROTECTED-baseline_profile.json",
+        newest / "ISM_PROTECTED-baseline_profile.json",
+    )
+    monkeypatch.setenv("CYBERAU_ISM_SNAPSHOT", str(snapshot))
+    listed = ism_list_baseline("E8_ML1", release="v2026.12.18")
+    assert listed["data"] == []
+    assert "does not publish the Essential Eight E8_ML1 baseline" in listed["warnings"][0]
+    assert "v2026.09.4" in listed["warnings"][0]
+    searched = ism_search("multi-factor", baseline="E8_ML1", release="v2026.12.18")
+    assert searched["data"] == []
+    assert searched["warnings"] == listed["warnings"]
+    assert ism_list_baseline("PROTECTED", release="v2026.12.18")["data"][0]["control_ids"]
+
+
+def test_live_404_for_essential_eight_is_explained(monkeypatch):
+    monkeypatch.delenv("CYBERAU_OFFLINE")
+    monkeypatch.delenv("CYBERAU_ISM_SNAPSHOT")
+    source._TRANSPORT = httpx.MockTransport(lambda _request: httpx.Response(404))
+    listed = ism_list_baseline("E8_ML2", release="v2027.03.1")
+    assert listed["data"] == []
+    assert "v2027.03.1 does not publish the Essential Eight E8_ML2" in listed["warnings"][0]
+    other = ism_list_baseline("SECRET", release="v2027.03.1")
+    assert other["warnings"] == ["SECRET baseline snapshot is missing for v2027.03.1"]

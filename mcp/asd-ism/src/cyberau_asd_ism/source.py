@@ -40,6 +40,9 @@ BASELINES = (
     "E8_ML2",
     "E8_ML3",
 )
+# ASD does not publish Essential Eight baselines in every release. v2026.12.18 dropped
+# the three E8 profiles and the catalogue's essential-eight-applicability props (#407).
+E8_BASELINES = ("E8_ML1", "E8_ML2", "E8_ML3")
 _Baseline = Literal[
     "NON_CLASSIFIED",
     "OFFICIAL_SENSITIVE",
@@ -357,18 +360,22 @@ def _shipped_retrieved_on() -> str | None:
 
 
 def _baseline_ids(tag: str, baseline: str) -> tuple[list[str] | None, str]:
-    name = f"ISM_{baseline}-baseline_profile.json"
-    if _override() is not None:
-        text = read_shipped(_root() / tag / name)
-    else:
-        # Published profiles do not change, so a shipped copy for this tag is current.
-        text = read_shipped(_PACKAGE / "data" / tag / name)
-        if text is None and not runtime.offline():
-            text, _cache, warning = _http(
-                _profile_url(tag, baseline), api=False, ttl=7 * 86400, skip_cache=False
-            )
-            if warning:
-                text = None
+    folder = _root() / tag
+    # Published profiles do not change, so a shipped copy for this tag is current.
+    text = read_shipped(folder / _profile_name(baseline))
+    optional = baseline in E8_BASELINES
+    # A shipped release holds every profile ASD published for it, so an absent E8
+    # profile next to its catalogue was not published.
+    unpublished = text is None and optional and (folder / "ISM_catalog.json").is_file()
+    if text is None and not unpublished and _override() is None and not runtime.offline():
+        text, _cache, warning = _http(
+            _profile_url(tag, baseline), api=False, ttl=7 * 86400, skip_cache=False
+        )
+        if warning:
+            unpublished = optional and warning == _status_warning(404)
+            text = None
+    if unpublished:
+        return None, _e8_unpublished(tag, baseline)
     if text is None:
         return None, f"{baseline} baseline snapshot is missing for {tag}"
     payload = runtime.load_json(text)
@@ -425,7 +432,7 @@ def _http(
             "GitHub refused the request (403). Set GITHUB_TOKEN to raise the rate limit.",
         )
     if response.status >= 400:
-        return None, response.cache, f"upstream status {response.status}"
+        return None, response.cache, _status_warning(response.status)
     try:
         text = response.body.decode("utf-8")
     except UnicodeDecodeError:
@@ -561,8 +568,30 @@ def _catalog_url(tag: str) -> str:
     return f"{RAW_ROOT}/{tag}/ISM_catalog.json"
 
 
+def _profile_name(baseline: str) -> str:
+    return f"ISM_{baseline}-baseline_profile.json"
+
+
 def _profile_url(tag: str, baseline: str) -> str:
-    return f"{RAW_ROOT}/{tag}/ISM_{baseline}-baseline_profile.json"
+    return f"{RAW_ROOT}/{tag}/{_profile_name(baseline)}"
+
+
+def _status_warning(status: int) -> str:
+    return f"upstream status {status}"
+
+
+def _e8_unpublished(tag: str, baseline: str) -> str:
+    """Explain an Essential Eight baseline ASD left out of a release, and name one that has it."""
+    message = f"ISM {tag} does not publish the Essential Eight {baseline} baseline"
+    shipped = [path.parent.name for path in _root().glob(f"*/{_profile_name(baseline)}")]
+    if not shipped:
+        return message
+    newest = max(shipped, key=_tag_order)
+    return f"{message}. The newest shipped release with it is {newest}, pass it as release."
+
+
+def _tag_order(tag: str) -> tuple[int, ...]:
+    return tuple(int(part) for part in re.findall(r"\d+", tag))
 
 
 def _github_warning(message: str) -> str:
@@ -638,17 +667,28 @@ def rebuild_shipped_snapshot(destination: Path | None = None, keep: int = 2) -> 
         if problem:
             raise RuntimeError(f"{tag}: {problem}")
         files[tag] = {"ISM_catalog.json": catalog}
+        unpublished = []
         for baseline in BASELINES:
             profile, _cache, warning = _http(
                 _profile_url(tag, baseline), api=False, ttl=3600, skip_cache=True, budget=False
             )
+            if baseline in E8_BASELINES and warning == _status_warning(404):
+                unpublished.append(baseline)
+                continue
             if profile is None or warning or not isinstance(runtime.load_json(profile), dict):
-                raise RuntimeError(warning or f"{tag} {baseline} profile was not usable")
-            files[tag][f"ISM_{baseline}-baseline_profile.json"] = profile
+                raise RuntimeError(f"{tag} {baseline} profile: {warning or 'not usable'}")
+            files[tag][_profile_name(baseline)] = profile
+        # ASD publishes the Essential Eight baselines together or not at all.
+        if unpublished and len(unpublished) != len(E8_BASELINES):
+            raise RuntimeError(f"{tag} is missing only some E8 profiles: {', '.join(unpublished)}")
     destination.mkdir(parents=True, exist_ok=True)
     for tag, members in files.items():
         folder = destination / tag
         folder.mkdir(parents=True, exist_ok=True)
+        # Drop profiles from an earlier copy of this release that upstream no longer has.
+        for stale in folder.glob(_profile_name("*")):
+            if stale.name not in members:
+                stale.unlink()
         for name, body in members.items():
             (folder / name).write_text(body, encoding="utf-8")
     kept = set(files)
