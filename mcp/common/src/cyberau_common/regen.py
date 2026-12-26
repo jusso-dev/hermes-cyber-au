@@ -259,6 +259,9 @@ def render_report(root: Path) -> str:
         copied = _copy_release_list(source, directory, skill_dir)
         if copied is not None:
             lines.append(f"- Skill references: copied {_relative(root, copied)}")
+            note = _write_release_selection(copied)
+            if note is not None:
+                lines.append(f"- Skill references: wrote {_relative(root, note)}")
     lines.append("")
     return "\n".join(lines)
 
@@ -391,6 +394,73 @@ def _copy_release_list(source: str, directory: Path, skill_dir: Path) -> Path | 
     destination.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(release_list, destination)
     return destination
+
+
+_RELEASE_TAG = re.compile(r"v?\d+(?:\.\d+)*")
+
+
+def _write_release_selection(release_list: Path) -> Path | None:
+    """Write the skill's release-in-force note from the release list it ships.
+
+    The note names every release and its published date, so it must be rebuilt
+    whenever the regen step rotates releases in or out of the snapshot.
+    """
+    try:
+        payload = json.loads(release_list.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError):
+        return None
+    rows = []
+    for row in _release_rows(payload):
+        tag = str(row.get("tag_name") or "")
+        day = parse_day(row.get("published_at"))
+        # Tags and dates come from the GitHub API. Only plain release tags and ISO
+        # dates reach a file the skill reads as instructions.
+        if not _RELEASE_TAG.fullmatch(tag) or day is None:
+            continue
+        rows.append((day.isoformat(), tag))
+    if not rows:
+        return None
+    rows.sort()
+    destination = release_list.parent / "release-selection.md"
+    destination.write_text(_release_selection_text(rows), encoding="utf-8")
+    return destination
+
+
+def _release_rows(payload: object) -> list[dict]:
+    rows = payload.get("releases") if isinstance(payload, dict) else payload
+    if not isinstance(rows, list):
+        return []
+    return [row for row in rows if isinstance(row, dict)]
+
+
+def _release_selection_text(rows: list[tuple[str, str]]) -> str:
+    published = " ".join(f"`{tag}` was published on {day}." for day, tag in reversed(rows))
+    earliest = rows[0][0]
+    lines = [
+        "# Release in force",
+        "",
+        "Use `published_at` from [the release list](releases.json). Do not parse the date "
+        f"from the tag. {published}",
+        "",
+        "The release in force on a calendar date is the latest release whose published date "
+        "is on or before that date. Compare dates in `YYYY-MM-DD`. A release published on the "
+        "date itself is in force that day.",
+        "",
+        "| Release | Published |",
+        "|---|---|",
+        *(f"| {tag} | {day} |" for day, tag in rows),
+        "",
+        f"If the date is before {earliest}, this snapshot has no release in force. Say so. "
+        "Do not guess an earlier catalogue.",
+        "",
+        "If the date is after the newest release in the table, use that release and say the "
+        "snapshot may not hold a newer one.",
+        "",
+        "`scripts/release_in_force.py` reads the release list and the date, then prints the "
+        "tag or `none`. It does not use the network.",
+        "",
+    ]
+    return "\n".join(lines)
 
 
 def _reference_text(source: str, directory: Path) -> str:

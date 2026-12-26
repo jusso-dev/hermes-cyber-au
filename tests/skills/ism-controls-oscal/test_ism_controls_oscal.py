@@ -5,7 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 HARNESS_DIR = Path(__file__).resolve().parents[1]
@@ -18,6 +18,9 @@ SKILL = ROOT / "skills" / "ism-controls-oscal"
 SCRIPT = SKILL / "scripts" / "release_in_force.py"
 EVALS = ROOT / "tests" / "skills" / "ism-controls-oscal" / "evals.yaml"
 CONNECTOR_RELEASES = ROOT / "mcp" / "asd-ism" / "data" / "releases.json"
+# The shipped release list rotates when the nightly regen keeps the two newest
+# releases (#413). Date rule tests read this pinned copy so they do not.
+PINNED_RELEASES = ROOT / "tests" / "fixtures" / "ism-snapshot" / "releases.json"
 
 
 def _release_module():
@@ -31,7 +34,7 @@ def _release_module():
 
 def test_release_in_force_uses_published_dates():
     choose = _release_module().release_in_force
-    releases = json.loads((SKILL / "references" / "releases.json").read_text(encoding="utf-8"))
+    releases = json.loads(PINNED_RELEASES.read_text(encoding="utf-8"))
     rows = releases["releases"]
     assert choose(rows, date(2026, 6, 17)) is None
     assert choose(rows, date(2026, 6, 18)) == "v2026.06.18"
@@ -46,7 +49,7 @@ def test_release_in_force_uses_published_dates():
 
 def test_release_script_prints_the_tag_or_none(tmp_path: Path, capsys):
     module = _release_module()
-    releases = SKILL / "references" / "releases.json"
+    releases = PINNED_RELEASES
     assert module.main([str(releases), "2026-08-01"]) == 0
     assert capsys.readouterr().out.strip() == "v2026.06.18"
     assert module.main([str(releases), "2026-06-17"]) == 0
@@ -56,6 +59,18 @@ def test_release_script_prints_the_tag_or_none(tmp_path: Path, capsys):
     assert capsys.readouterr().out.strip() == "none"
     assert module.main([str(releases), "August"]) == 2
     assert capsys.readouterr().out.strip() == "none"
+
+
+def test_shipped_release_list_follows_the_date_rule():
+    choose = _release_module().release_in_force
+    rows = json.loads((SKILL / "references" / "releases.json").read_text(encoding="utf-8"))[
+        "releases"
+    ]
+    assert rows
+    days = sorted(date.fromisoformat(row["published_at"][:10]) for row in rows)
+    assert choose(rows, days[0] - timedelta(days=1)) is None
+    for row in rows:
+        assert choose(rows, date.fromisoformat(row["published_at"][:10])) == row["tag_name"]
 
 
 def test_shipped_release_list_matches_the_connector_snapshot():

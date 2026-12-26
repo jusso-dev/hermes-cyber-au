@@ -52,6 +52,8 @@ cases:
     tool: ism_get_control
     arguments:
       control_id: ISM-1876
+    env:
+      CYBERAU_ISM_SNAPSHOT: ../../fixtures/ism-snapshot
     expect_in_result: applied within 48 hours of release when vulnerabilities are assessed as critical
       by vendors or when working exploits exist
   offline:

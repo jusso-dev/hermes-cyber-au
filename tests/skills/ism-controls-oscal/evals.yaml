@@ -31,6 +31,8 @@ cases:
         tool: ism_get_control
         arguments:
           control_id: ISM-1173
+        env:
+          CYBERAU_ISM_SNAPSHOT: ../../fixtures/ism-snapshot
         expect_in_result: "237ea09362b8449ed5c5ee85de4725a0468ee73d13af7cf61c26d4e6ac47f12d"
     offline:
       message: |
@@ -79,6 +81,8 @@ cases:
         tool: ism_get_control
         arguments:
           control_id: ISM-9999
+        env:
+          CYBERAU_ISM_SNAPSHOT: ../../fixtures/ism-snapshot
         expect_in_result: "no matching control ism-9999"
     offline:
       message: |
@@ -121,6 +125,8 @@ cases:
         arguments:
           query: multi-factor
           baseline: PROTECTED
+        env:
+          CYBERAU_ISM_SNAPSHOT: ../../fixtures/ism-snapshot
         expect_in_result: "privileged human users"
     offline:
       message: |
@@ -178,18 +184,24 @@ cases:
         arguments:
           from_release: v2026.06.18
           to_release: v2026.09.4
+        env:
+          CYBERAU_ISM_SNAPSHOT: ../../fixtures/ism-snapshot
         expect_in_result: "ism-2124"
       - connector: asd-ism
         tool: ism_get_control
         arguments:
           control_id: ism-1173
           release: v2026.06.18
+        env:
+          CYBERAU_ISM_SNAPSHOT: ../../fixtures/ism-snapshot
         expect_in_result: "f3e4512bc31eb3157001c4a9312d80840b3a3c485f1e87d6b5519b2b0dcc56cc"
       - connector: asd-ism
         tool: ism_get_control
         arguments:
           control_id: ism-1173
           release: v2026.09.4
+        env:
+          CYBERAU_ISM_SNAPSHOT: ../../fixtures/ism-snapshot
         expect_in_result: "237ea09362b8449ed5c5ee85de4725a0468ee73d13af7cf61c26d4e6ac47f12d"
     offline:
       message: |
@@ -248,6 +260,8 @@ cases:
         arguments:
           control_id: "1173"
           release: v2026.06.18
+        env:
+          CYBERAU_ISM_SNAPSHOT: ../../fixtures/ism-snapshot
         expect_in_result: "f3e4512bc31eb3157001c4a9312d80840b3a3c485f1e87d6b5519b2b0dcc56cc"
     offline:
       message: |
@@ -399,6 +413,8 @@ cases:
         tool: ism_get_control
         arguments:
           control_id: ISM-1173
+        env:
+          CYBERAU_ISM_SNAPSHOT: ../../fixtures/ism-snapshot
         expect_in_result: "237ea09362b8449ed5c5ee85de4725a0468ee73d13af7cf61c26d4e6ac47f12d"
     offline:
       message: |
