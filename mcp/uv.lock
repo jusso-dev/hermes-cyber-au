@@ -585,15 +585,15 @@ sdist = { url = "https://files.pythonhosted.org/packages/a4/30/9b907ff7e4af8c64d
 
 [[package]]
 name = "crowdstrike-falconpy"
-version = "1.6.7"
+version = "1.6.8"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "requests" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/12/18/e9ff3c860ef13fc316c32a2df297b46e1526e74dae04cd5a28fdc57177ae/crowdstrike_falconpy-1.6.7.tar.gz", hash = "sha256:96ffd0e9523f85153ccd1afc15bdfcd0c96923dad3563f1cfe0a996beacf001c", size = 9612676, upload-time = "2026-11-13T14:04:17.776Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e0/31/21e0ab4f15b125369538cae2d3c1c0089891e584e42fd25ae9b18eaec334/crowdstrike_falconpy-1.6.8.tar.gz", hash = "sha256:cc60197736884bf2f7538ed8619a084e7d6edf6717784426cccef2c40df9a956", size = 9660873, upload-time = "2026-12-21T16:01:59.035Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/42/e8/a600c30c9a2e61586ec90c2c24f87fd6aa2936ce71cad960f0fe60fb2579/crowdstrike_falconpy-1.6.7-py3-none-any.whl", hash = "sha256:588dfa1e9cde37e29a9f0fae2708a4969bc828aee84393917395dab1c803a43e", size = 1495199, upload-time = "2026-11-13T14:04:15.964Z" },
+    { url = "https://files.pythonhosted.org/packages/37/e8/b2bb4572f752865bed2dda6fc32efa58fe3dff5bf1d6a9a761759b4d7293/crowdstrike_falconpy-1.6.8-py3-none-any.whl", hash = "sha256:32993a6419679765c51c734b7de32707a161646ebed830bc9d7fc51e07bc4281", size = 1532960, upload-time = "2026-12-21T16:01:56.304Z" },
 ]
 
 [[package]]
